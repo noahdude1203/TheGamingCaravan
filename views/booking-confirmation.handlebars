@@ -1,0 +1,19 @@
+<main class="page-main">
+    <section class="booking-result content-width">
+        <p class="eyebrow"><span></span> REQUEST RECEIVED</p>
+        <h1>Thanks for<br><span>reaching out.</span></h1>
+        <p class="hero-description">Your booking request #{{requestId}} has been sent. It is not confirmed yet; we will follow up using the contact information you provided.</p>
+        <div class="booking-result-card">
+            <h2>Request details</h2>
+            <dl>
+                <div><dt>Date</dt><dd>{{eventDateDisplay}}</dd></div>
+                <div><dt>Time</dt><dd>{{startTimeDisplay}} for {{durationHours}} hours</dd></div>
+                <div><dt>Guests</dt><dd>{{guestCount}}</dd></div>
+                <div><dt>Venue</dt><dd>{{venue}}</dd></div>
+                <div><dt>Rough estimate</dt><dd>{{estimateDisplay}}</dd></div>
+            </dl>
+            <p class="estimate-note">This is an estimate, not a final quote or confirmed reservation.</p>
+        </div>
+        <a class="button button-gold" href="/">Back to home <span aria-hidden="true">→</span></a>
+    </section>
+</main>

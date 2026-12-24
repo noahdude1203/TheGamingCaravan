@@ -1,0 +1,59 @@
+<main class="page-main">
+    <section class="employee-panel content-width">
+        <div class="employee-heading">
+            <div>
+                <p class="eyebrow"><span></span> EMPLOYEE PORTAL</p>
+                <h1>Booking<br><span>requests.</span></h1>
+                <p class="section-copy">Review requests and approve or decline them. Approval holds the requested time on the calendar.</p>
+            </div>
+            <a class="button button-outline" href="/employee">Employee home</a>
+        </div>
+        {{#if notice}}<p class="employee-notice" role="status">{{notice}}</p>{{/if}}
+        {{#if requests.length}}
+            <div class="booking-request-list">
+                {{#each requests}}
+                    <article class="booking-request-card">
+                        <div class="booking-request-heading">
+                            <div>
+                                <span class="card-number">REQUEST #{{id}} · {{status}}</span>
+                                <h2>{{event_date_display}}</h2>
+                                <p>{{start_time_display}} for {{duration_hours}} hours · {{guest_count}} guests</p>
+                            </div>
+                            <strong>{{estimateDisplay}}</strong>
+                        </div>
+                        <dl class="request-details">
+                            <div><dt>Contact</dt><dd>{{contact_name}} · <a href="mailto:{{contact_email}}">{{contact_email}}</a>{{#if contact_phone}} · <a href="tel:{{contact_phone}}">{{contact_phone}}</a>{{/if}}</dd></div>
+                            <div><dt>Venue</dt><dd>{{venue}}</dd></div>
+                            <div><dt>Game preference</dt><dd>{{gamePreferenceDisplay}}</dd></div>
+                            {{#if food_requested}}<div><dt>Food</dt><dd>{{food_details}}</dd></div>{{/if}}
+                            {{#if additional_details}}<div><dt>Additional details</dt><dd class="request-long-text">{{additional_details}}</dd></div>{{/if}}
+                            <div><dt>Received</dt><dd>{{created_at_display}}</dd></div>
+                        </dl>
+                        {{#if requestedGames.length}}
+                            <p class="request-selection"><strong>Games:</strong> {{requestedGames}}</p>
+                        {{/if}}
+                        {{#if genres.length}}
+                            <p class="request-selection"><strong>Genres:</strong> {{genres}}</p>
+                        {{/if}}
+                        {{#if isPending}}
+                            <div class="request-actions">
+                                <form action="/employee/bookings/{{id}}/status" method="post">
+                                    <input type="hidden" name="_csrf" value="{{../csrfToken}}">
+                                    <input type="hidden" name="status" value="approved">
+                                    <button class="button button-gold" type="submit">Approve</button>
+                                </form>
+                                <form action="/employee/bookings/{{id}}/status" method="post">
+                                    <input type="hidden" name="_csrf" value="{{../csrfToken}}">
+                                    <input type="hidden" name="status" value="declined">
+                                    <button class="button button-outline" type="submit">Decline</button>
+                                </form>
+                            </div>
+                        {{/if}}
+                    </article>
+                {{/each}}
+            </div>
+        {{else}}
+            <div class="employee-empty-state"><h2>No booking requests yet</h2><p>New public requests will appear here.</p></div>
+        {{/if}}
+    </section>
+</main>

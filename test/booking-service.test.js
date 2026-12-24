@@ -1,0 +1,99 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const bookingService = require('../booking-service');
+
+const genres = ['Cooperative', 'Strategy', 'Party'];
+
+function validBooking(overrides = {}) {
+    return {
+        contact_name: 'Morgan Player',
+        contact_email: 'morgan@example.com',
+        contact_phone: '',
+        guest_count: '20',
+        venue: '123 Game Night Lane',
+        event_date: '2027-02-20',
+        start_time: '10:00',
+        duration_hours: '3',
+        game_preference: 'surprise',
+        ...overrides
+    };
+}
+
+test('booking dates respect the first date, two-week notice, and midnight close', () => {
+    const beforeFirstDate = new Date('2027-01-01T20:00:00Z');
+    assert.equal(bookingService.getEarliestBookableDate(beforeFirstDate), '2027-01-18');
+    assert.equal(
+        bookingService.getEarliestBookableDate(new Date('2027-02-01T20:00:00Z')),
+        '2027-02-15'
+    );
+
+    assert.equal(bookingService.validateBooking(validBooking({
+        event_date: '2027-02-14'
+    }), genres, new Date('2027-02-01T20:00:00Z')).error !== undefined, true);
+    assert.equal(bookingService.validateBooking(validBooking({
+        start_time: '21:30'
+    }), genres, new Date('2027-02-01T20:00:00Z')).error !== undefined, true);
+    assert.equal(bookingService.validateBooking(validBooking({
+        event_date: '2027-02-21'
+    }), genres, new Date('2027-02-01T20:00:00Z')).error !== undefined, true);
+});
+
+test('booking validation requires a preference and details for requested food', () => {
+    assert.equal(bookingService.validateBooking(validBooking(), genres, new Date('2027-02-01T20:00:00Z')).error, undefined);
+    assert.equal(bookingService.validateBooking(validBooking({
+        game_preference: 'genres',
+        genres: ['Unlisted genre']
+    }), genres, new Date('2027-02-01T20:00:00Z')).error !== undefined, true);
+    assert.equal(bookingService.validateBooking(validBooking({
+        food_requested: 'on'
+    }), genres, new Date('2027-02-01T20:00:00Z')).error !== undefined, true);
+    assert.equal(bookingService.validateBooking(validBooking({
+        food_requested: 'on',
+        food_details: 'Vegetarian options, please.'
+    }), genres, new Date('2027-02-01T20:00:00Z')).error, undefined);
+});
+
+test('estimates follow the confirmed guest, duration, and food ranges', () => {
+    assert.deepEqual(bookingService.calculateEstimate({
+        guestCount: 20,
+        durationHours: 3,
+        foodRequested: false
+    }), { low: 500, high: 500 });
+    assert.deepEqual(bookingService.calculateEstimate({
+        guestCount: 25,
+        durationHours: 4,
+        foodRequested: true
+    }), { low: 1100, high: 1475 });
+});
+
+test('monthly availability excludes blackouts, booked overlaps, and Sundays', async () => {
+    const fakePool = {
+        async execute(sql) {
+            if (sql.includes('booking_blackouts')) {
+                return [[{ event_date: '2027-02-20' }], []];
+            }
+            if (sql.includes('booking_requests')) {
+                return [[{
+                    event_date: '2027-02-22',
+                    start_time: '10:00',
+                    duration_hours: 3
+                }], []];
+            }
+            if (sql.includes('scheduled_events')) {
+                return [[], []];
+            }
+            throw new Error(`Unexpected availability query: ${sql}`);
+        }
+    };
+    const result = await bookingService.getMonthAvailability(
+        fakePool,
+        '2027-02',
+        3,
+        new Date('2027-02-01T20:00:00Z')
+    );
+
+    assert.equal(result.slotsByDate['2027-02-20'], undefined);
+    assert.equal(result.slotsByDate['2027-02-21'], undefined);
+    assert.equal(result.slotsByDate['2027-02-22'].includes('10:00'), false);
+    assert.equal(result.slotsByDate['2027-02-22'].includes('13:00'), true);
+});

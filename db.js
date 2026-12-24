@@ -74,6 +74,50 @@ async function initializeDatabase() {
     `);
 
     await pool.query(`
+        CREATE TABLE IF NOT EXISTS booking_calendar_days (
+            event_date DATE NOT NULL PRIMARY KEY,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS booking_blackouts (
+            event_date DATE NOT NULL PRIMARY KEY,
+            note VARCHAR(255) NOT NULL DEFAULT '',
+            blocked_by INT UNSIGNED NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT booking_blackouts_employee
+                FOREIGN KEY (blocked_by) REFERENCES employees(id)
+        ) ENGINE=InnoDB
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS booking_requests (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            contact_name VARCHAR(160) NOT NULL,
+            contact_email VARCHAR(254) NOT NULL,
+            contact_phone VARCHAR(40) NOT NULL DEFAULT '',
+            guest_count SMALLINT UNSIGNED NOT NULL,
+            venue VARCHAR(255) NOT NULL,
+            event_date DATE NOT NULL,
+            start_time TIME NOT NULL,
+            duration_hours SMALLINT UNSIGNED NOT NULL,
+            food_requested BOOLEAN NOT NULL DEFAULT FALSE,
+            food_details TEXT NOT NULL,
+            game_preference VARCHAR(24) NOT NULL,
+            game_ids_json TEXT NOT NULL,
+            genres_json TEXT NOT NULL,
+            additional_details TEXT NOT NULL,
+            estimate_low DECIMAL(10,2) NOT NULL,
+            estimate_high DECIMAL(10,2) NOT NULL,
+            status VARCHAR(24) NOT NULL DEFAULT 'pending',
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            INDEX booking_requests_date_status (event_date, status),
+            INDEX booking_requests_slot (event_date, start_time)
+        ) ENGINE=InnoDB
+    `);
+
+    await pool.query(`
         CREATE TABLE IF NOT EXISTS employee_sessions (
             session_id VARCHAR(128) NOT NULL PRIMARY KEY,
             expires_at BIGINT UNSIGNED NOT NULL,

@@ -58,6 +58,11 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
             sessions.delete(values[0]);
             return [{ affectedRows: 1 }, []];
         }
+        if (sql.includes('FROM booking_blackouts') ||
+            sql.includes('FROM booking_requests') ||
+            sql.includes('FROM scheduled_events')) {
+            return [[], []];
+        }
         if (sql.includes('SELECT id, email, password_hash, role FROM employees')) {
             return [values[0] === email
                 ? [{ id: 1, email, password_hash: passwordHash, role: 'admin' }]
@@ -118,6 +123,34 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     const privatePage = await fetch(`${origin}/employee/events`, { redirect: 'manual' });
     assert.equal(privatePage.status, 302);
     assert.equal(privatePage.headers.get('location'), '/employee/login');
+    const privateBookings = await fetch(`${origin}/employee/bookings`, { redirect: 'manual' });
+    assert.equal(privateBookings.status, 302);
+    assert.equal(privateBookings.headers.get('location'), '/employee/login');
+    const privateBlackouts = await fetch(`${origin}/employee/blackouts`, { redirect: 'manual' });
+    assert.equal(privateBlackouts.status, 302);
+    assert.equal(privateBlackouts.headers.get('location'), '/employee/login');
+
+    const publicBookingPage = await fetch(`${origin}/book`);
+    assert.equal(publicBookingPage.status, 200);
+    const publicBookingHtml = await publicBookingPage.text();
+    assert.match(publicBookingHtml, /data-booking-form/);
+    assert.match(publicBookingHtml, /Choose specific games/);
+    assert.match(publicBookingHtml, /Test Game/);
+    assert.match(publicBookingHtml, /Select one or more genres/);
+    const bookingCsrfToken = publicBookingHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
+    const availability = await fetch(`${origin}/booking/availability?month=2027-01&duration=3`);
+    assert.equal(availability.status, 200);
+    assert.equal(typeof (await availability.json()).slotsByDate, 'object');
+
+    const invalidBooking = await fetch(`${origin}/booking`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: publicBookingPage.headers.get('set-cookie').split(';')[0]
+        },
+        body: new URLSearchParams({ _csrf: bookingCsrfToken })
+    });
+    assert.equal(invalidBooking.status, 400);
 
     const loginPage = await fetch(`${origin}/employee/login`);
     const loginCookie = loginPage.headers.get('set-cookie').split(';')[0];
@@ -158,6 +191,18 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     assert.equal(signIn.status, 302);
     const employeeCookie = signIn.headers.get('set-cookie').split(';')[0];
 
+    const employeeBookings = await fetch(`${origin}/employee/bookings`, {
+        headers: { cookie: employeeCookie }
+    });
+    assert.equal(employeeBookings.status, 200);
+    assert.match(await employeeBookings.text(), /No booking requests yet/);
+
+    const employeeBlackouts = await fetch(`${origin}/employee/blackouts`, {
+        headers: { cookie: employeeCookie }
+    });
+    assert.equal(employeeBlackouts.status, 200);
+    assert.match(await employeeBlackouts.text(), /No blocked dates/);
+
     const eventsPage = await fetch(`${origin}/employee/events`, {
         headers: { cookie: employeeCookie }
     });
@@ -169,6 +214,7 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     const gamesHtml = await gamesPage.text();
     const gameCsrfToken = gamesHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
     assert.match(gamesHtml, /Social Deduction/);
+    assert.match(gamesHtml, /id="new-game-genre-3" name="genres" type="checkbox" value="Social Deduction"/);
     assert.match(gamesHtml, /value="Strategy" checked/);
     assert.match(gamesHtml, /value="Family" checked/);
 

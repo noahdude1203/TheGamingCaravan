@@ -11,6 +11,7 @@ const multer = require('multer');
 const path = require('path');
 const EmployeeSessionStore = require('./employee-session-store');
 const { pool, initializeDatabase } = require('./db');
+const bookingService = require('./booking-service');
 
 const app = express();
 const port = process.env.PORT || 4005;
@@ -119,6 +120,12 @@ const dummyPasswordHash = bcrypt.hashSync('not-a-real-employee-password', 12);
 const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 10,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false
+});
+const bookingSubmitLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 5,
     standardHeaders: 'draft-7',
     legacyHeaders: false
 });
@@ -350,10 +357,114 @@ app.get('/contact', function (req, res) {
     });
 });
 
-app.get(['/book', '/booking'], function (req, res) {
-    res.status(200).render('booking', {
-        pageTitle: 'Book with Us | The Gaming Caravan'
-    });
+app.get(['/book', '/booking'], async function (req, res, next) {
+    try {
+        const [games] = await pool.query('SELECT id, title FROM board_games ORDER BY title');
+        const earliestDate = bookingService.getEarliestBookableDate();
+        const durationOptions = Array.from(
+            { length: bookingService.MAXIMUM_DURATION_HOURS - bookingService.MINIMUM_DURATION_HOURS + 1 },
+            (_, index) => index + bookingService.MINIMUM_DURATION_HOURS
+        );
+        res.status(200).render('booking', {
+            pageTitle: 'Request a Booking | The Gaming Caravan',
+            csrfToken: createCsrfToken(req),
+            earliestDate,
+            initialMonth: earliestDate.slice(0, 7),
+            durationOptions,
+            games,
+            genreOptions: GAME_GENRES
+        });
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.get('/booking/availability', async function (req, res, next) {
+    try {
+        const duration = Number(req.query.duration);
+        const availability = await bookingService.getMonthAvailability(pool, req.query.month, duration);
+        res.setHeader('Cache-Control', 'no-store');
+        res.json(availability);
+    } catch (error) {
+        if (error.statusCode === 400) {
+            res.status(400).json({ error: error.message });
+            return;
+        }
+        next(error);
+    }
+});
+
+app.post('/booking', bookingSubmitLimiter, verifyCsrfToken, async function (req, res, next) {
+    if (typeof req.body.website === 'string' && req.body.website.trim()) {
+        res.status(400).render('booking-error', {
+            pageTitle: 'Booking request could not be sent',
+            message: 'The request could not be verified. Please try again.'
+        });
+        return;
+    }
+
+    const { booking, error: validationError } = bookingService.validateBooking(req.body, GAME_GENRES);
+    if (validationError) {
+        res.status(400).render('booking-error', {
+            pageTitle: 'Check your booking details',
+            message: validationError
+        });
+        return;
+    }
+    if (booking.gameIds.length > 30) {
+        res.status(400).render('booking-error', {
+            pageTitle: 'Check your game selections',
+            message: 'Choose no more than 30 games for a booking request.'
+        });
+        return;
+    }
+
+    try {
+        if (booking.gameIds.length) {
+            const placeholders = booking.gameIds.map(() => '?').join(', ');
+            const [matchingGames] = await pool.execute(
+                `SELECT id FROM board_games WHERE id IN (${placeholders})`,
+                booking.gameIds
+            );
+            if (matchingGames.length !== booking.gameIds.length) {
+                res.status(400).render('booking-error', {
+                    pageTitle: 'Check your game selections',
+                    message: 'One or more selected games are no longer available. Please choose from the current catalogue.'
+                });
+                return;
+            }
+        }
+
+        const estimate = bookingService.calculateEstimate(booking);
+        const requestId = await bookingService.createBookingRequest(pool, booking, estimate);
+        const eventDate = new Date(`${booking.eventDate}T00:00:00Z`);
+        res.status(201).render('booking-confirmation', {
+            pageTitle: 'Booking Request Received | The Gaming Caravan',
+            requestId,
+            eventDateDisplay: new Intl.DateTimeFormat('en-US', {
+                dateStyle: 'full',
+                timeZone: 'UTC'
+            }).format(eventDate),
+            startTimeDisplay: new Intl.DateTimeFormat('en-US', {
+                hour: 'numeric',
+                minute: '2-digit',
+                timeZone: 'UTC'
+            }).format(new Date(`2000-01-01T${booking.startTime}:00Z`)),
+            durationHours: booking.durationHours,
+            guestCount: booking.guestCount,
+            venue: booking.venue,
+            estimateDisplay: bookingService.formatEstimate(estimate.low, estimate.high)
+        });
+    } catch (error) {
+        if (error.statusCode === 409) {
+            res.status(409).render('booking-error', {
+                pageTitle: 'That time is not available',
+                message: error.message
+            });
+            return;
+        }
+        next(error);
+    }
 });
 
 app.get('/employee/login', function (req, res) {
@@ -427,12 +538,16 @@ app.get('/employee', requireEmployee, async function (req, res, next) {
             WHERE status <> 'cancelled'
               AND (starts_at >= NOW() OR (ends_at IS NOT NULL AND ends_at >= NOW()))
         `);
+        const [[bookingCounts]] = await pool.query(`
+            SELECT COUNT(*) AS count FROM booking_requests WHERE status = 'pending'
+        `);
         res.render('employee/dashboard', {
             pageTitle: 'Employee Portal | The Gaming Caravan',
             employee: req.session.employee,
             csrfToken: createCsrfToken(req),
             gameCount: gameCounts.count,
-            eventCount: eventCounts.count
+            eventCount: eventCounts.count,
+            pendingBookingCount: bookingCounts.count
         });
     } catch (error) {
         next(error);
@@ -592,6 +707,119 @@ app.post('/employee/games/:id', requireEmployee, handleGameImageUpload, verifyCs
         if (error.code === 'INVALID_IMAGE_CONTENT') {
             res.status(400).render('employee/error', {
                 pageTitle: 'Invalid game image | Employee Portal',
+                message: error.message
+            });
+            return;
+        }
+        next(error);
+    }
+});
+
+app.get('/employee/bookings', requireEmployee, async function (req, res, next) {
+    try {
+        const [games] = await pool.query('SELECT id, title FROM board_games');
+        const gameTitles = new Map(games.map((game) => [Number(game.id), game.title]));
+        const requests = await bookingService.getBookingRequests(pool);
+        requests.forEach((request) => {
+            request.event_date_display = new Intl.DateTimeFormat('en-US', {
+                weekday: 'short',
+                month: 'short',
+                day: 'numeric',
+                year: 'numeric',
+                timeZone: 'UTC'
+            }).format(new Date(`${request.event_date}T00:00:00Z`));
+            request.start_time_display = new Intl.DateTimeFormat('en-US', {
+                hour: 'numeric',
+                minute: '2-digit',
+                timeZone: 'UTC'
+            }).format(new Date(`2000-01-01T${request.start_time}:00Z`));
+            request.requestedGames = request.gameIds
+                .map((gameId) => gameTitles.get(Number(gameId)))
+                .filter(Boolean)
+                .join(', ');
+            request.gamePreferenceDisplay = request.game_preference === 'surprise'
+                ? 'Surprise me'
+                : request.game_preference === 'genres'
+                    ? 'Genres'
+                    : 'Specific games';
+            request.isPending = request.status === 'pending';
+        });
+        res.render('employee/bookings', {
+            pageTitle: 'Booking Requests | Employee Portal',
+            employee: req.session.employee,
+            csrfToken: createCsrfToken(req),
+            requests,
+            notice: req.query.updated === '1' ? 'Booking request updated.' : null
+        });
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.post('/employee/bookings/:id/status', requireEmployee, verifyCsrfToken, async function (req, res, next) {
+    const requestId = Number(req.params.id);
+    try {
+        await bookingService.setBookingRequestStatus(pool, requestId, req.body.status);
+        res.redirect('/employee/bookings?updated=1');
+    } catch (error) {
+        if (error.statusCode) {
+            res.status(error.statusCode).render('employee/error', {
+                pageTitle: 'Booking request could not be updated',
+                message: error.message
+            });
+            return;
+        }
+        next(error);
+    }
+});
+
+app.get('/employee/blackouts', requireEmployee, async function (req, res, next) {
+    try {
+        const blackouts = await bookingService.getBlackoutDates(pool);
+        res.render('employee/blackouts', {
+            pageTitle: 'Blocked Dates | Employee Portal',
+            employee: req.session.employee,
+            csrfToken: createCsrfToken(req),
+            blackouts,
+            today: bookingService.currentBusinessDate(),
+            notice: req.query.updated === '1' ? 'Availability updated.' : null
+        });
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.post('/employee/blackouts', requireEmployee, verifyCsrfToken, async function (req, res, next) {
+    const eventDate = typeof req.body.event_date === 'string' ? req.body.event_date : '';
+    const note = typeof req.body.note === 'string' ? req.body.note.trim() : '';
+    try {
+        await bookingService.addBlackoutDate(
+            pool,
+            eventDate,
+            note,
+            Number(req.session.employee.id)
+        );
+        res.redirect('/employee/blackouts?updated=1');
+    } catch (error) {
+        if (error.statusCode) {
+            res.status(error.statusCode).render('employee/error', {
+                pageTitle: 'Date could not be blocked',
+                message: error.message
+            });
+            return;
+        }
+        next(error);
+    }
+});
+
+app.post('/employee/blackouts/:eventDate/remove', requireEmployee, verifyCsrfToken, async function (req, res, next) {
+    try {
+        await bookingService.removeBlackoutDate(pool, req.params.eventDate);
+        res.redirect('/employee/blackouts?updated=1');
+    } catch (error) {
+        if (error.statusCode) {
+            res.status(error.statusCode).render('employee/error', {
+                pageTitle: 'Date could not be unblocked',
                 message: error.message
             });
             return;

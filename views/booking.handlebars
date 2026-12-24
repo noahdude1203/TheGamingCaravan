@@ -1,13 +1,164 @@
 <main class="page-main">
     <section class="page-hero content-width">
-        <p class="eyebrow"><span></span> MAKE IT A GAME DAY</p>
-        <h1>Book with<br><span>the Caravan.</span></h1>
-        <p class="hero-description">Planning an HR event, wedding, party, or other gathering? We bring the gaming experience to you. Booking details are still being finalized.</p>
-        <a class="button button-gold" href="#booking-details">See what to prepare <span aria-hidden="true">↓</span></a>
+        <p class="eyebrow"><span></span> PLAN A GAME DAY</p>
+        <h1>Request a<br><span>booking.</span></h1>
+        <p class="hero-description">Choose a date and time, tell us about your group, and get a rough estimate. Your request is not confirmed until we follow up.</p>
+        <p class="booking-notice">Online requests need at least 14 days' notice. For earlier dates, <a href="/contact">email us</a>.</p>
     </section>
-    <section class="booking-summary content-width" id="booking-details" data-reveal>
-        <p class="eyebrow"><span></span> GETTING STARTED</p>
-        <h2>Tell us a little<br><span>about your plans.</span></h2>
-        <p class="section-copy">When bookings open, it’ll help to have your event date, location, type of gathering, and an estimate of your guest count ready. We’re working on the best way to get in touch and book with us.</p>
+    <section class="booking-section content-width" aria-labelledby="booking-form-heading">
+        <div class="booking-intro">
+            <p class="eyebrow"><span></span> BOOKING REQUEST</p>
+            <h2 id="booking-form-heading">Tell us about<br><span>your event.</span></h2>
+            <p class="section-copy">We are available Monday through Saturday, 10 AM to midnight. Choose an available start time; events must end by midnight.</p>
+        </div>
+        <form class="booking-form" action="/booking" method="post" data-booking-form
+              data-initial-month="{{initialMonth}}" data-earliest-date="{{earliestDate}}">
+            <input type="hidden" name="_csrf" value="{{csrfToken}}">
+            <div class="booking-honeypot" aria-hidden="true">
+                <label for="booking-website">Leave this field empty</label>
+                <input id="booking-website" name="website" tabindex="-1" autocomplete="off">
+            </div>
+
+            <section class="booking-form-section">
+                <h3>Contact and group</h3>
+                <div class="booking-fields-grid">
+                    <div class="booking-field">
+                        <label for="contact-name">Your name</label>
+                        <input id="contact-name" name="contact_name" autocomplete="name" maxlength="160" required>
+                    </div>
+                    <div class="booking-field">
+                        <label for="contact-email">Email</label>
+                        <input id="contact-email" name="contact_email" type="email" autocomplete="email" maxlength="254" required>
+                    </div>
+                    <div class="booking-field">
+                        <label for="contact-phone">Phone <span>optional</span></label>
+                        <input id="contact-phone" name="contact_phone" type="tel" autocomplete="tel" maxlength="40">
+                    </div>
+                    <div class="booking-field">
+                        <label for="guest-count">Guests attending</label>
+                        <input id="guest-count" name="guest_count" type="number" min="1" max="1000" required>
+                    </div>
+                    <div class="booking-field booking-field-wide">
+                        <label for="event-venue">Venue / event address</label>
+                        <input id="event-venue" name="venue" maxlength="255" required>
+                    </div>
+                </div>
+            </section>
+
+            <section class="booking-form-section">
+                <h3>Date and time</h3>
+                <div class="booking-fields-grid">
+                    <div class="booking-field">
+                        <label for="booking-date">Event date</label>
+                        <input id="booking-date" name="event_date" type="date" min="{{earliestDate}}" required>
+                    </div>
+                    <div class="booking-field">
+                        <label for="booking-duration">Event length</label>
+                        <select id="booking-duration" name="duration_hours" required>
+                            {{#each durationOptions}}
+                                <option value="{{this}}">{{this}} hours</option>
+                            {{/each}}
+                        </select>
+                        <span class="field-hint">3-hour minimum; additional time is available by the hour.</span>
+                    </div>
+                </div>
+                <div class="booking-calendar" aria-label="Available booking calendar">
+                    <div class="booking-calendar-heading">
+                        <button class="calendar-nav" type="button" data-calendar-previous aria-label="Previous month">←</button>
+                        <h4 data-calendar-month aria-live="polite"></h4>
+                        <button class="calendar-nav" type="button" data-calendar-next aria-label="Next month">→</button>
+                    </div>
+                    <div class="calendar-weekdays" aria-hidden="true">
+                        <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
+                    </div>
+                    <div class="calendar-days" data-calendar-days aria-label="Available dates"></div>
+                    <p class="calendar-legend"><span class="available-marker"></span> Available start times</p>
+                </div>
+                <div class="booking-field booking-time-field">
+                    <label for="booking-time">Start time (Pacific Time)</label>
+                    <select id="booking-time" name="start_time" required disabled>
+                        <option value="">Choose a date first</option>
+                    </select>
+                    <p class="field-hint" data-calendar-message aria-live="polite">Loading available dates…</p>
+                </div>
+            </section>
+
+            <section class="booking-form-section">
+                <h3>Games and food</h3>
+                <fieldset class="booking-preference-fieldset">
+                    <legend>How should we choose games?</legend>
+                    <div class="booking-choice-grid">
+                        <label class="booking-choice">
+                            <input type="radio" name="game_preference" value="games" data-game-preference>
+                            <span>Choose specific games</span>
+                        </label>
+                        <label class="booking-choice">
+                            <input type="radio" name="game_preference" value="genres" data-game-preference>
+                            <span>Choose genres</span>
+                        </label>
+                        <label class="booking-choice">
+                            <input type="radio" name="game_preference" value="surprise" data-game-preference required>
+                            <span>Surprise me</span>
+                        </label>
+                    </div>
+                </fieldset>
+
+                <fieldset class="booking-preference-panel" data-game-panel="games" hidden>
+                    <legend>Select games</legend>
+                    {{#if games.length}}
+                        <div class="booking-game-options">
+                            {{#each games}}
+                                <label class="booking-game-choice">
+                                    <input type="checkbox" name="game_ids" value="{{id}}">
+                                    <span>{{title}}</span>
+                                </label>
+                            {{/each}}
+                        </div>
+                    {{else}}
+                        <p class="field-hint">There are no games in the catalogue yet. You can choose genres or Surprise me.</p>
+                    {{/if}}
+                </fieldset>
+
+                <fieldset class="booking-preference-panel" data-game-panel="genres" hidden>
+                    <legend>Select one or more genres</legend>
+                    <div class="genre-options">
+                        {{#each genreOptions}}
+                            <label class="genre-bubble">
+                                <input name="genres" type="checkbox" value="{{this}}">
+                                <span>{{this}}</span>
+                            </label>
+                        {{/each}}
+                    </div>
+                </fieldset>
+
+                <label class="booking-food-choice">
+                    <input id="food-requested" name="food_requested" type="checkbox">
+                    <span>We would like help purchasing or picking up food</span>
+                </label>
+                <div class="booking-field booking-food-details" data-food-details hidden>
+                    <label for="food-details">Food requests or preferences</label>
+                    <textarea id="food-details" name="food_details" maxlength="2000" rows="3"></textarea>
+                    <span class="field-hint">Food is estimated at $15-$30 per guest when requested.</span>
+                </div>
+            </section>
+
+            <section class="booking-form-section">
+                <h3>Anything else?</h3>
+                <div class="booking-field">
+                    <label for="additional-details">Additional details</label>
+                    <textarea id="additional-details" name="additional_details" maxlength="5000" rows="5"
+                              placeholder="Tell us about your event, setup needs, or anything else we should know."></textarea>
+                </div>
+            </section>
+
+            <aside class="booking-estimate" aria-live="polite">
+                <p class="eyebrow"><span></span> ROUGH ESTIMATE</p>
+                <p data-estimate-output>Enter your guest count and event length to see an estimate.</p>
+                <p class="estimate-note">Includes the event package and requested food estimate. Final pricing will be confirmed after we review your request.</p>
+            </aside>
+            <button class="button button-gold booking-submit" type="submit">Send booking request <span aria-hidden="true">→</span></button>
+            <p class="booking-disclaimer">Submitting this form sends a request, not a confirmed booking. We will contact you to discuss the details.</p>
+        </form>
     </section>
 </main>
+<script src="/booking.js" defer></script>

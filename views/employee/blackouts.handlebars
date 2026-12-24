@@ -1,0 +1,40 @@
+<main class="page-main">
+    <section class="employee-panel content-width">
+        <div class="employee-heading">
+            <div>
+                <p class="eyebrow"><span></span> EMPLOYEE PORTAL</p>
+                <h1>Blocked<br><span>dates.</span></h1>
+                <p class="section-copy">Block a day when you are unavailable. Dates with an active booking or scheduled event cannot be blocked.</p>
+            </div>
+            <a class="button button-outline" href="/employee">Employee home</a>
+        </div>
+        {{#if notice}}<p class="employee-notice" role="status">{{notice}}</p>{{/if}}
+        <form class="blackout-form" action="/employee/blackouts" method="post">
+            <input type="hidden" name="_csrf" value="{{csrfToken}}">
+            <div class="booking-field">
+                <label for="blackout-date">Date to block</label>
+                <input id="blackout-date" name="event_date" type="date" min="{{today}}" required>
+            </div>
+            <div class="booking-field blackout-note-field">
+                <label for="blackout-note">Private note <span>optional</span></label>
+                <input id="blackout-note" name="note" maxlength="255" placeholder="Reason for blocking this date">
+            </div>
+            <button class="button button-gold" type="submit">Block date</button>
+        </form>
+        {{#if blackouts.length}}
+            <div class="blackout-list">
+                {{#each blackouts}}
+                    <article class="blackout-card">
+                        <div><h2>{{event_date}}</h2><p>{{#if note}}{{note}}{{else}}No private note{{/if}} · Added by {{blocked_by_email}}</p></div>
+                        <form action="/employee/blackouts/{{event_date}}/remove" method="post">
+                            <input type="hidden" name="_csrf" value="{{../csrfToken}}">
+                            <button class="button button-outline" type="submit">Unblock date</button>
+                        </form>
+                    </article>
+                {{/each}}
+            </div>
+        {{else}}
+            <div class="employee-empty-state"><h2>No blocked dates</h2><p>All otherwise-available dates are open to booking requests.</p></div>
+        {{/if}}
+    </section>
+</main>
