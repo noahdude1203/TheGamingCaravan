@@ -27,4 +27,40 @@
             <figcaption>Replace with a photo from an event.</figcaption>
         </figure>
     </section>
+    <section class="collection-section content-width" aria-labelledby="collection-heading">
+        <p class="eyebrow"><span></span> IN THE COLLECTION</p>
+        <h2 id="collection-heading">Games for<br><span>every gathering.</span></h2>
+        {{#if games.length}}
+            <div class="collection-grid">
+                {{#each games}}
+                    <article class="collection-card">
+                        {{#if image_path}}
+                            <img class="collection-card-image" src="{{image_path}}" alt="Game cover for {{title}}" loading="lazy" decoding="async">
+                        {{else}}
+                            <div class="collection-card-image collection-card-image-empty" aria-hidden="true">GAME</div>
+                        {{/if}}
+                        <div class="collection-card-content">
+                            <div class="collection-card-heading">
+                                <h3>{{title}}</h3>
+                                {{#if is_featured}}<span class="featured-label">Featured</span>{{/if}}
+                            </div>
+                            <ul class="game-facts">
+                                {{#if playersDisplay}}<li><strong>Players</strong><span>{{playersDisplay}}</span></li>{{/if}}
+                                {{#if playTimeDisplay}}<li><strong>Play time</strong><span>{{playTimeDisplay}}</span></li>{{/if}}
+                                {{#if weightDisplay}}<li><strong>Complexity / weight</strong><span>{{weightDisplay}}</span></li>{{/if}}
+                            </ul>
+                            {{#if genres.length}}
+                                <div class="game-genre-tags" aria-label="Genres">
+                                    {{#each genres}}<span>{{this}}</span>{{/each}}
+                                </div>
+                            {{/if}}
+                            {{#if description}}<p>{{description}}</p>{{/if}}
+                        </div>
+                    </article>
+                {{/each}}
+            </div>
+        {{else}}
+            <p class="section-copy">Our game collection will be featured here soon.</p>
+        {{/if}}
+    </section>
 </main>

@@ -1,0 +1,37 @@
+<main class="page-main">
+    <section class="employee-panel content-width">
+        <div class="employee-heading">
+            <div>
+                <p class="eyebrow"><span></span> PRIVATE SCHEDULE</p>
+                <h1>Scheduled<br><span>events.</span></h1>
+                <p class="section-copy">This schedule is only available to signed-in employees.</p>
+            </div>
+            <form action="/employee/logout" method="post">
+                <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                <button class="button button-outline" type="submit">Sign out</button>
+            </form>
+        </div>
+        <nav class="employee-tabs" aria-label="Employee tools">
+            <a href="/employee">Portal home</a>
+            <a href="/employee/games">Manage games</a>
+        </nav>
+        {{#if events.length}}
+            <div class="employee-records">
+                {{#each events}}
+                    <article class="employee-record">
+                        <div class="event-record-heading">
+                            <h2>{{title}}</h2>
+                            <span class="event-status">{{status}}</span>
+                        </div>
+                        <p><strong>When:</strong> {{starts_at_display}}{{#if ends_at_display}} – {{ends_at_display}}{{/if}}</p>
+                        {{#if event_type}}<p><strong>Event type:</strong> {{event_type}}</p>{{/if}}
+                        {{#if location}}<p><strong>Location:</strong> {{location}}</p>{{/if}}
+                        {{#if notes}}<p class="event-notes"><strong>Notes:</strong> {{notes}}</p>{{/if}}
+                    </article>
+                {{/each}}
+            </div>
+        {{else}}
+            <p class="empty-state">There are no scheduled events in the calendar yet.</p>
+        {{/if}}
+    </section>
+</main>

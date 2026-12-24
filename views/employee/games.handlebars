@@ -1,0 +1,146 @@
+<main class="page-main">
+    <section class="employee-panel content-width">
+        <div class="employee-heading">
+            <div>
+                <p class="eyebrow"><span></span> GAME COLLECTION</p>
+                <h1>Manage<br><span>board games.</span></h1>
+            </div>
+            <form action="/employee/logout" method="post">
+                <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                <button class="button button-outline" type="submit">Sign out</button>
+            </form>
+        </div>
+        <nav class="employee-tabs" aria-label="Employee tools">
+            <a href="/employee">Portal home</a>
+            <a href="/employee/events">Private events</a>
+        </nav>
+        {{#if notice}}
+            <p class="form-success" role="status">{{notice}}</p>
+        {{/if}}
+        <section class="employee-section">
+            <h2>Add a game</h2>
+            <form class="employee-form" action="/employee/games" method="post" enctype="multipart/form-data">
+                <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                <label for="new-game-title">Name</label>
+                <input id="new-game-title" name="title" maxlength="160" required>
+
+                <div class="game-details-grid">
+                    <div>
+                        <label for="new-game-min-players">Fewest players</label>
+                        <input id="new-game-min-players" name="min_players" type="number" min="1" max="100" required>
+                    </div>
+                    <div>
+                        <label for="new-game-max-players">Most players</label>
+                        <input id="new-game-max-players" name="max_players" type="number" min="1" max="100" required>
+                    </div>
+                    <div>
+                        <label for="new-game-recommended-players">Recommended players</label>
+                        <input id="new-game-recommended-players" name="recommended_players" type="number" min="1" max="100" required>
+                    </div>
+                    <div>
+                        <label for="new-game-min-time">Shortest play time (minutes)</label>
+                        <input id="new-game-min-time" name="min_play_minutes" type="number" min="1" max="1440" required>
+                    </div>
+                    <div>
+                        <label for="new-game-max-time">Longest play time (minutes)</label>
+                        <input id="new-game-max-time" name="max_play_minutes" type="number" min="1" max="1440" required>
+                    </div>
+                    <div>
+                        <label for="new-game-weight">Weight / complexity (1 light - 5 heavy)</label>
+                        <input id="new-game-weight" name="complexity_weight" type="number" min="1" max="5" step="0.5" required>
+                    </div>
+                </div>
+
+                <fieldset class="genre-fieldset">
+                    <legend>Genres <span>Select all that fit</span></legend>
+                    <div class="genre-options">
+                        {{#each genreOptions}}
+                            <label class="genre-bubble">
+                                <input id="new-game-genre-{{@index}}" name="genres" type="checkbox" value="{{this}}">
+                                <span>{{this}}</span>
+                            </label>
+                        {{/each}}
+                    </div>
+                </fieldset>
+
+                <label for="new-game-description">Description</label>
+                <textarea id="new-game-description" name="description" maxlength="5000" rows="4" required></textarea>
+                <label for="new-game-image">Game image (JPEG, PNG, or WebP; up to 5 MB)</label>
+                <input id="new-game-image" name="image" type="file" accept="image/jpeg,image/png,image/webp" required>
+                <label class="checkbox-label">
+                    <input name="is_featured" type="checkbox">
+                    Feature this game
+                </label>
+                <button class="button button-gold" type="submit">Add game</button>
+            </form>
+        </section>
+        <section class="employee-section">
+            <h2>Games in the catalogue</h2>
+            {{#if games.length}}
+                <div class="employee-records">
+                    {{#each games}}
+                        <form class="employee-record employee-form" action="/employee/games/{{id}}" method="post" enctype="multipart/form-data">
+                            <input type="hidden" name="_csrf" value="{{../csrfToken}}">
+                            <label for="game-title-{{id}}">Name</label>
+                            <input id="game-title-{{id}}" name="title" value="{{title}}" maxlength="160" required>
+
+                            <div class="game-details-grid">
+                                <div>
+                                    <label for="game-min-players-{{id}}">Fewest players</label>
+                                    <input id="game-min-players-{{id}}" name="min_players" type="number" min="1" max="100" value="{{min_players}}" required>
+                                </div>
+                                <div>
+                                    <label for="game-max-players-{{id}}">Most players</label>
+                                    <input id="game-max-players-{{id}}" name="max_players" type="number" min="1" max="100" value="{{max_players}}" required>
+                                </div>
+                                <div>
+                                    <label for="game-recommended-players-{{id}}">Recommended players</label>
+                                    <input id="game-recommended-players-{{id}}" name="recommended_players" type="number" min="1" max="100" value="{{recommended_players}}" required>
+                                </div>
+                                <div>
+                                    <label for="game-min-time-{{id}}">Shortest play time (minutes)</label>
+                                    <input id="game-min-time-{{id}}" name="min_play_minutes" type="number" min="1" max="1440" value="{{min_play_minutes}}" required>
+                                </div>
+                                <div>
+                                    <label for="game-max-time-{{id}}">Longest play time (minutes)</label>
+                                    <input id="game-max-time-{{id}}" name="max_play_minutes" type="number" min="1" max="1440" value="{{max_play_minutes}}" required>
+                                </div>
+                                <div>
+                                    <label for="game-weight-{{id}}">Weight / complexity (1 light - 5 heavy)</label>
+                                    <input id="game-weight-{{id}}" name="complexity_weight" type="number" min="1" max="5" step="0.5" value="{{complexity_weight}}" required>
+                                </div>
+                            </div>
+
+                            <fieldset class="genre-fieldset">
+                                <legend>Genres <span>Select all that fit</span></legend>
+                                <div class="genre-options">
+                                    {{#each ../genreOptions}}
+                                        <label class="genre-bubble">
+                                            <input id="game-genre-{{../id}}-{{@index}}" name="genres" type="checkbox" value="{{this}}" {{#if (includes ../genres this)}}checked{{/if}}>
+                                            <span>{{this}}</span>
+                                        </label>
+                                    {{/each}}
+                                </div>
+                            </fieldset>
+
+                            <label for="game-description-{{id}}">Description</label>
+                            <textarea id="game-description-{{id}}" name="description" maxlength="5000" rows="4" required>{{description}}</textarea>
+                            {{#if image_path}}
+                                <img class="game-image-preview" src="{{image_path}}" alt="Current image for {{title}}" loading="lazy">
+                            {{/if}}
+                            <label for="game-image-{{id}}">Replace image (optional; JPEG, PNG, or WebP; up to 5 MB)</label>
+                            <input id="game-image-{{id}}" name="image" type="file" accept="image/jpeg,image/png,image/webp" {{#unless image_path}}required{{/unless}}>
+                            <label class="checkbox-label">
+                                <input name="is_featured" type="checkbox" {{#if is_featured}}checked{{/if}}>
+                                Featured
+                            </label>
+                            <button class="button button-outline" type="submit">Save changes</button>
+                        </form>
+                    {{/each}}
+                </div>
+            {{else}}
+                <p class="section-copy">No games have been added yet.</p>
+            {{/if}}
+        </section>
+    </section>
+</main>

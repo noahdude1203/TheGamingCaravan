@@ -1,0 +1,27 @@
+<main class="page-main">
+    <section class="employee-panel content-width">
+        <div class="employee-heading">
+            <div>
+                <p class="eyebrow"><span></span> EMPLOYEE PORTAL</p>
+                <h1>Welcome<br><span>back.</span></h1>
+                <p class="section-copy">Signed in as {{employee.email}}</p>
+            </div>
+            <form action="/employee/logout" method="post">
+                <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                <button class="button button-outline" type="submit">Sign out</button>
+            </form>
+        </div>
+        <nav class="employee-nav" aria-label="Employee tools">
+            <a class="employee-card" href="/employee/games">
+                <span class="card-number">GAME COLLECTION</span>
+                <h2>Manage board games</h2>
+                <p>{{gameCount}} games in the catalogue</p>
+            </a>
+            <a class="employee-card" href="/employee/events">
+                <span class="card-number">PRIVATE SCHEDULE</span>
+                <h2>Scheduled events</h2>
+                <p>{{eventCount}} upcoming or active events</p>
+            </a>
+        </nav>
+    </section>
+</main>

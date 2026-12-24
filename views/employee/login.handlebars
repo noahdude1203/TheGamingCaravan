@@ -1,0 +1,19 @@
+<main class="page-main">
+    <section class="employee-panel content-width">
+        <p class="eyebrow"><span></span> STAFF ACCESS</p>
+        <h1>Employee<br><span>sign in.</span></h1>
+        <p class="section-copy">Sign in to manage the game collection and view privately scheduled events.</p>
+        {{#if error}}
+            <p class="form-alert" role="alert">{{error}}</p>
+        {{/if}}
+        <form class="employee-form" action="/employee/login" method="post">
+            <input type="hidden" name="_csrf" value="{{csrfToken}}">
+            <label for="employee-email">Email</label>
+            <input id="employee-email" name="email" type="email" autocomplete="username" maxlength="254" required>
+            <label for="employee-password">Password</label>
+            <input id="employee-password" name="password" type="password" autocomplete="current-password" required>
+            <button class="button button-gold" type="submit">Sign in</button>
+        </form>
+        <p class="employee-note">Employee accounts are created by an administrator. There is no public sign-up.</p>
+    </section>
+</main>

@@ -1,10 +1,88 @@
+require('dotenv').config();
+
 const mysql = require('mysql2/promise');
+
+if (!process.env.DATABASE_URL) {
+    throw new Error('DATABASE_URL must be configured before starting the application.');
+}
 
 const pool = mysql.createPool(process.env.DATABASE_URL);
 
-// Test the connection
-pool.query('SELECT 1')
-  .then(() => console.log('Connected to MySQL'))
-  .catch(err => console.error('Connection error:', err));
+async function initializeDatabase() {
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS employees (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            email VARCHAR(254) NOT NULL UNIQUE,
+            password_hash VARCHAR(255) NOT NULL,
+            role VARCHAR(32) NOT NULL DEFAULT 'staff',
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB
+    `);
 
-module.exports = pool;
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS board_games (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            title VARCHAR(160) NOT NULL,
+            description TEXT NOT NULL,
+            min_players SMALLINT UNSIGNED NULL,
+            max_players SMALLINT UNSIGNED NULL,
+            recommended_players SMALLINT UNSIGNED NULL,
+            min_play_minutes SMALLINT UNSIGNED NULL,
+            max_play_minutes SMALLINT UNSIGNED NULL,
+            complexity_weight DECIMAL(2,1) NULL,
+            genres_json TEXT NULL,
+            image_path VARCHAR(255) NULL,
+            is_featured BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+                ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB
+    `);
+
+    const [gameColumns] = await pool.query('SHOW COLUMNS FROM board_games');
+    const existingGameColumns = new Set(gameColumns.map((column) => column.Field));
+    const newGameColumns = [
+        ['min_players', 'SMALLINT UNSIGNED NULL'],
+        ['max_players', 'SMALLINT UNSIGNED NULL'],
+        ['recommended_players', 'SMALLINT UNSIGNED NULL'],
+        ['min_play_minutes', 'SMALLINT UNSIGNED NULL'],
+        ['max_play_minutes', 'SMALLINT UNSIGNED NULL'],
+        ['complexity_weight', 'DECIMAL(2,1) NULL'],
+        ['genres_json', 'TEXT NULL'],
+        ['image_path', 'VARCHAR(255) NULL']
+    ];
+
+    for (const [columnName, columnDefinition] of newGameColumns) {
+        if (!existingGameColumns.has(columnName)) {
+            await pool.query(`ALTER TABLE board_games ADD COLUMN ${columnName} ${columnDefinition}`);
+        }
+    }
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS scheduled_events (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            title VARCHAR(160) NOT NULL,
+            event_type VARCHAR(100) NOT NULL DEFAULT '',
+            starts_at DATETIME NOT NULL,
+            ends_at DATETIME NULL,
+            location VARCHAR(255) NOT NULL DEFAULT '',
+            notes TEXT NOT NULL,
+            status VARCHAR(32) NOT NULL DEFAULT 'confirmed',
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS employee_sessions (
+            session_id VARCHAR(128) NOT NULL PRIMARY KEY,
+            expires_at BIGINT UNSIGNED NOT NULL,
+            session_data MEDIUMTEXT NOT NULL,
+            INDEX employee_sessions_expiration (expires_at)
+        ) ENGINE=InnoDB
+    `);
+
+    await pool.execute('DELETE FROM employee_sessions WHERE expires_at <= ?', [Date.now()]);
+}
+
+module.exports = { pool, initializeDatabase };

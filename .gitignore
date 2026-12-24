@@ -42,6 +42,8 @@ node_modules/
 jspm_packages/
 .vscode/
 .rmv/
+.env/
+public/uploads/games/
 
 # Snowpack dependency directory (https://snowpack.dev/)
 web_modules/
