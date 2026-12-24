@@ -6,7 +6,7 @@ Public-facing website and private employee portal for The Gaming Caravan LLC.
 1. Install the supported Node.js runtime and dependencies with `npm install`.
 2. Copy `.env.example` to `.env` and set `DATABASE_URL` to a MySQL database URL.
 3. Generate a unique session secret (for example, `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`) and set `SESSION_SECRET` in `.env`.
-4. Run `npm start`. The application creates its employee, board-game, scheduled-event, booking, availability, and session tables if they do not exist, and adds any missing board-game detail columns to an existing catalogue.
+4. Run `npm start`. The HTTP listener starts immediately for hosting-platform health checks; application routes return `503` until the employee, board-game, scheduled-event, booking, availability, and session tables are initialized. Check the server logs if initialization does not complete. Missing board-game detail columns are added to an existing catalogue.
 5. In another terminal, create the first employee account with `npm run create-employee -- employee@example.com`. The password is entered twice without being echoed.
 6. Sign in at `/employee/login`. There is no public employee registration.
 

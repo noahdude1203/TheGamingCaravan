@@ -15,6 +15,8 @@ const bookingService = require('./booking-service');
 
 const app = express();
 const port = process.env.PORT || 4005;
+let databaseStartupStarted = false;
+let databaseReady = false;
 const sessionCookieName = 'tgc.employee.sid';
 const sessionSecret = process.env.SESSION_SECRET;
 const gameImageDirectory = path.join(__dirname, 'public', 'uploads', 'games');
@@ -102,6 +104,15 @@ app.set('views', path.join(__dirname, 'views'));
 
 app.use(express.urlencoded({ extended: false, limit: '10kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
+app.use((req, res, next) => {
+    if (!databaseStartupStarted || databaseReady) {
+        next();
+        return;
+    }
+
+    res.setHeader('Retry-After', '5');
+    res.status(503).type('text/plain').send('The application is starting. Please try again shortly.');
+});
 app.use(session({
     name: sessionCookieName,
     secret: sessionSecret,
@@ -866,18 +877,22 @@ app.use(function (error, req, res, next) {
     });
 });
 
-async function startServer() {
-    await initializeDatabase();
-    app.listen(port, function () {
+function startServer() {
+    databaseStartupStarted = true;
+    const server = app.listen(port, function () {
         console.log('== Server is listening on port', port);
     });
+    initializeDatabase().then(() => {
+        databaseReady = true;
+        console.log('== Database initialization is complete');
+    }).catch((error) => {
+        console.error('Database initialization failed; application routes will remain unavailable.', error.message);
+    });
+    return server;
 }
 
-if (require.main === module) {
-    startServer().catch((error) => {
-        console.error('The server could not start. Check DATABASE_URL and database availability.', error.message);
-        process.exitCode = 1;
-    });
+if (process.env.NODE_ENV !== 'test') {
+    startServer();
 }
 
 module.exports = { app, startServer };
