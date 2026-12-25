@@ -135,9 +135,8 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     assert.equal(publicBookingPage.status, 200);
     const publicBookingHtml = await publicBookingPage.text();
     assert.match(publicBookingHtml, /data-booking-form/);
-    assert.match(publicBookingHtml, /Choose specific games/);
     assert.match(publicBookingHtml, /Test Game/);
-    assert.match(publicBookingHtml, /Select one or more genres/);
+    assert.match(publicBookingHtml, /Genres <span>optional<\/span>/);
     const bookingCsrfToken = publicBookingHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
     const availability = await fetch(`${origin}/booking/availability?month=2027-01&duration=3`);
     assert.equal(availability.status, 200);
@@ -320,6 +319,6 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     const galleryPage = await fetch(`${origin}/gallery`);
     const galleryHtml = await galleryPage.text();
     assert.match(galleryHtml, /Test Game/);
-    assert.match(galleryHtml, /2-6 players; best with 4/);
+    assert.match(galleryHtml, /2-6 players - Recommended: 4/);
     assert.match(galleryHtml, /Strategy/);
 });

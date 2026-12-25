@@ -95,7 +95,6 @@ function validateBooking(body, genreOptions, now = new Date()) {
     const additionalDetails = typeof body.additional_details === 'string'
         ? body.additional_details.trim()
         : '';
-    const gamePreference = body.game_preference;
     const gameIds = [...new Set(normalizeList(body.game_ids).map(Number))];
     const genres = normalizeList(body.genres);
     const earliestDate = getEarliestBookableDate(now);
@@ -114,22 +113,24 @@ function validateBooking(body, genreOptions, now = new Date()) {
         startMinutes % START_INTERVAL_MINUTES !== 0 ||
         startMinutes + durationHours * 60 > LATEST_END_MINUTES ||
         (foodRequested && (!foodDetails || foodDetails.length > 2000)) ||
-        foodDetails.length > 2000 ||
-        additionalDetails.length > 5000) {
+        foodDetails.length > 2000 || additionalDetails.length > 5000) {
         return { error: 'Check your contact details, event date and time, guest count, duration, and food details.' };
     }
 
-    if (gamePreference === 'games') {
-        if (!gameIds.length || gameIds.some((id) => !Number.isSafeInteger(id) || id < 1)) {
-            return { error: 'Choose at least one game, choose genres, or select Surprise me.' };
-        }
-    } else if (gamePreference === 'genres') {
-        if (!genres.length || genres.some((genre) => !genreOptions.includes(genre))) {
-            return { error: 'Choose at least one game genre, choose games, or select Surprise me.' };
-        }
-    } else if (gamePreference !== 'surprise') {
-        return { error: 'Choose games, genres, or Surprise me.' };
+    if (gameIds.some((id) => !Number.isSafeInteger(id) || id < 1)) {
+        return { error: 'Choose valid games or leave the Games field blank.' };
     }
+    if (genres.some((genre) => !genreOptions.includes(genre))) {
+        return { error: 'Choose valid game genres or leave the Genres field blank.' };
+    }
+
+    const gamePreference = gameIds.length && genres.length
+        ? 'combined'
+        : gameIds.length
+            ? 'games'
+            : genres.length
+                ? 'genres'
+                : 'surprise';
 
     return {
         booking: {
@@ -144,8 +145,8 @@ function validateBooking(body, genreOptions, now = new Date()) {
             foodRequested,
             foodDetails: foodRequested ? foodDetails : '',
             gamePreference,
-            gameIds: gamePreference === 'games' ? gameIds : [],
-            genres: gamePreference === 'genres' ? genres : [],
+            gameIds,
+            genres,
             additionalDetails
         }
     };
@@ -371,7 +372,7 @@ async function createBookingRequest(pool, booking, estimate) {
                 event_date, start_time, duration_hours, food_requested, food_details,
                 game_preference, game_ids_json, genres_json, additional_details,
                 estimate_low, estimate_high, status
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
             [
                 booking.contactName,
                 booking.contactEmail,

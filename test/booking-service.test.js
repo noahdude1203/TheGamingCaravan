@@ -53,6 +53,21 @@ test('booking validation requires a preference and details for requested food', 
     }), genres, new Date('2027-02-01T20:00:00Z')).error, undefined);
 });
 
+test('booking validation accepts optional games and genres', () => {
+    const surprise = bookingService.validateBooking(validBooking(), genres, new Date('2027-02-01T20:00:00Z'));
+    assert.equal(surprise.error, undefined);
+    assert.equal(surprise.booking.gamePreference, 'surprise');
+
+    const selected = bookingService.validateBooking(validBooking({
+        game_ids: ['12', '18'],
+        genres: ['Strategy', 'Party']
+    }), genres, new Date('2027-02-01T20:00:00Z'));
+    assert.equal(selected.error, undefined);
+    assert.deepEqual(selected.booking.gameIds, [12, 18]);
+    assert.deepEqual(selected.booking.genres, ['Strategy', 'Party']);
+    assert.equal(selected.booking.gamePreference, 'combined');
+});
+
 test('estimates follow the confirmed guest, duration, and food ranges', () => {
     assert.deepEqual(bookingService.calculateEstimate({
         guestCount: 20,

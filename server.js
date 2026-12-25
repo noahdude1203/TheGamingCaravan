@@ -263,11 +263,14 @@ async function loadBoardGames() {
     return games.map((game) => {
         const players = formatRange(game.min_players, game.max_players, 'players');
         const recommendedPlayers = game.recommended_players
-            ? `; best with ${game.recommended_players}`
+            ? ` - Recommended: ${game.recommended_players}`
             : '';
         return {
             ...game,
             genres: parseStoredGenres(game.genres_json),
+            descriptionShort: typeof game.description === 'string' && game.description.length > 110
+                ? `${game.description.slice(0, 107).trimEnd()}...`
+                : (game.description || ''),
             playersDisplay: players ? `${players}${recommendedPlayers}` : '',
             playTimeDisplay: formatRange(game.min_play_minutes, game.max_play_minutes, 'min'),
             weightDisplay: game.complexity_weight == null
@@ -370,7 +373,7 @@ app.get('/contact', function (req, res) {
 
 app.get(['/book', '/booking'], async function (req, res, next) {
     try {
-        const [games] = await pool.query('SELECT id, title FROM board_games ORDER BY title');
+        const games = await loadBoardGames();
         const earliestDate = bookingService.getEarliestBookableDate();
         const durationOptions = Array.from(
             { length: bookingService.MAXIMUM_DURATION_HOURS - bookingService.MINIMUM_DURATION_HOURS + 1 },
@@ -750,9 +753,11 @@ app.get('/employee/bookings', requireEmployee, async function (req, res, next) {
                 .join(', ');
             request.gamePreferenceDisplay = request.game_preference === 'surprise'
                 ? 'Surprise me'
-                : request.game_preference === 'genres'
-                    ? 'Genres'
-                    : 'Specific games';
+                : request.game_preference === 'combined'
+                    ? 'Specific games and genres'
+                    : request.game_preference === 'genres'
+                        ? 'Genres'
+                        : 'Specific games';
             request.isPending = request.status === 'pending';
         });
         res.render('employee/bookings', {

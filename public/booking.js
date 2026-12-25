@@ -17,6 +17,18 @@ if (bookingForm) {
     let slotsByDate = {};
     let availabilityRequest = 0;
 
+    const gameSelect = bookingForm.querySelector('[data-game-select]');
+    const gameSelectButton = bookingForm.querySelector('[data-game-select-button]');
+    const gameMenu = bookingForm.querySelector('[data-game-menu]');
+    const gameSelectLabel = bookingForm.querySelector('[data-game-select-label]');
+    const gamePreferenceValue = bookingForm.querySelector('[data-game-preference-value]');
+    const genreSelect = bookingForm.querySelector('[data-genre-select]');
+    const genreSelectButton = bookingForm.querySelector('[data-genre-select-button]');
+    const genreMenu = bookingForm.querySelector('[data-genre-menu]');
+    const genreSelectLabel = bookingForm.querySelector('[data-genre-select-label]');
+    const gameTooltip = bookingForm.querySelector('[data-game-tooltip]');
+    let gameTooltipTimer = null;
+
     function monthDate(value) {
         const [year, monthNumber] = value.split('-').map(Number);
         return new Date(Date.UTC(year, monthNumber - 1, 1));
@@ -166,13 +178,138 @@ if (bookingForm) {
             : `Estimated event cost: ${low}`;
     }
 
-    function updatePreferencePanels() {
-        const selected = bookingForm.querySelector('[data-game-preference]:checked');
-        const preference = selected ? selected.value : '';
-        bookingForm.querySelectorAll('[data-game-panel]').forEach((panel) => {
-            panel.hidden = panel.dataset.gamePanel !== preference;
-        });
+    function updateGameSelection() {
+        if (!gameMenu || !gameSelectLabel || !gamePreferenceValue) return;
+        const selectedGames = [...gameMenu.querySelectorAll('input[name="game_ids"]:checked')];
+        const selectedGenres = genreMenu
+            ? [...genreMenu.querySelectorAll('input[name="genres"]:checked')]
+            : [];
+
+        if (!selectedGames.length) {
+            gameSelectLabel.textContent = 'No specific games selected';
+        } else {
+            const selectedTitles = selectedGames.map((input) => {
+                const option = input.closest('[data-game-option]');
+                return option ? option.querySelector('strong')?.textContent || input.value : input.value;
+            });
+            gameSelectLabel.textContent = selectedTitles.length <= 2
+                ? selectedTitles.join(', ')
+                : `${selectedTitles.length} games selected`;
+        }
+
+        if (!selectedGenres.length) {
+            if (genreSelectLabel) genreSelectLabel.textContent = 'No genres selected';
+        } else if (genreSelectLabel) {
+            genreSelectLabel.textContent = selectedGenres.length <= 2
+                ? selectedGenres.map((input) => input.value).join(', ')
+                : `${selectedGenres.length} genres selected`;
+        }
+
+        if (selectedGames.length && selectedGenres.length) gamePreferenceValue.value = 'combined';
+        else if (selectedGames.length) gamePreferenceValue.value = 'games';
+        else if (selectedGenres.length) gamePreferenceValue.value = 'genres';
+        else gamePreferenceValue.value = 'surprise';
     }
+
+    function hideGameTooltip() {
+        if (gameTooltipTimer) window.clearTimeout(gameTooltipTimer);
+        gameTooltipTimer = null;
+        if (gameTooltip) gameTooltip.hidden = true;
+    }
+
+    if (gameSelect && gameSelectButton && gameMenu) {
+        gameSelectButton.addEventListener('click', () => {
+            hideGameTooltip();
+            const isOpen = !gameMenu.hidden;
+            gameMenu.hidden = isOpen;
+            gameSelectButton.setAttribute('aria-expanded', String(!isOpen));
+        });
+
+        gameMenu.addEventListener('change', updateGameSelection);
+
+        gameMenu.querySelectorAll('[data-game-option]').forEach((option) => {
+            const checkbox = option.querySelector('input[type="checkbox"]');
+
+            option.addEventListener('mouseenter', () => {
+                if (gameTooltipTimer) window.clearTimeout(gameTooltipTimer);
+                gameTooltipTimer = window.setTimeout(() => {
+                    if (!gameTooltip) return;
+                    const title = option.querySelector('strong')?.textContent || '';
+                    const playerCount = option.dataset.playerCount;
+                    const playTime = option.dataset.playTime;
+                    const description = option.dataset.description;
+                    gameTooltip.replaceChildren();
+
+                    const titleElement = document.createElement('strong');
+                    titleElement.className = 'booking-game-tooltip-title';
+                    titleElement.textContent = title;
+                    gameTooltip.append(titleElement);
+
+                    if (playerCount) {
+                        const playerElement = document.createElement('span');
+                        playerElement.textContent = playerCount;
+                        gameTooltip.append(playerElement);
+                    }
+                    if (playTime) {
+                        const timeElement = document.createElement('span');
+                        timeElement.textContent = playTime;
+                        gameTooltip.append(timeElement);
+                    }
+                    if (description) {
+                        const descriptionElement = document.createElement('p');
+                        descriptionElement.textContent = description;
+                        gameTooltip.append(descriptionElement);
+                    }
+
+                    const rect = option.getBoundingClientRect();
+                    const tooltipWidth = 300;
+                    const left = rect.right + tooltipWidth + 12 <= window.innerWidth
+                        ? rect.right + 8
+                        : Math.max(8, rect.left - tooltipWidth - 8);
+                    const top = Math.max(8, Math.min(rect.top, window.innerHeight - 150));
+                    gameTooltip.style.left = `${left}px`;
+                    gameTooltip.style.top = `${top}px`;
+                    gameTooltip.hidden = false;
+                }, 700);
+            });
+
+            option.addEventListener('mouseleave', hideGameTooltip);
+            checkbox?.addEventListener('keydown', (event) => {
+                if (event.key === 'Escape') {
+                    hideGameTooltip();
+                    gameMenu.hidden = true;
+                    gameSelectButton.setAttribute('aria-expanded', 'false');
+                    gameSelectButton.focus();
+                }
+            });
+        });
+
+        updateGameSelection();
+    }
+
+    if (genreSelect && genreSelectButton && genreMenu) {
+        genreSelectButton.addEventListener('click', () => {
+            const isOpen = !genreMenu.hidden;
+            genreMenu.hidden = isOpen;
+            genreSelectButton.setAttribute('aria-expanded', String(!isOpen));
+        });
+
+        genreMenu.addEventListener('change', updateGameSelection);
+
+        updateGameSelection();
+    }
+
+    document.addEventListener('click', (event) => {
+        if (gameSelect && !gameSelect.contains(event.target)) {
+            hideGameTooltip();
+            if (gameMenu) gameMenu.hidden = true;
+            if (gameSelectButton) gameSelectButton.setAttribute('aria-expanded', 'false');
+        }
+        if (genreSelect && !genreSelect.contains(event.target)) {
+            if (genreMenu) genreMenu.hidden = true;
+            if (genreSelectButton) genreSelectButton.setAttribute('aria-expanded', 'false');
+        }
+    });
 
     previousButton.addEventListener('click', () => {
         const date = monthDate(month);
@@ -212,9 +349,6 @@ if (bookingForm) {
         bookingForm.querySelector('#food-details').required = foodRequested.checked;
         updateEstimate();
     });
-    bookingForm.querySelectorAll('[data-game-preference]').forEach((input) => {
-        input.addEventListener('change', updatePreferencePanels);
-    });
     bookingForm.addEventListener('submit', (event) => {
         if (!timeInput.value || !(slotsByDate[dateInput.value] || []).includes(timeInput.value)) {
             event.preventDefault();
@@ -223,7 +357,6 @@ if (bookingForm) {
         }
     });
 
-    updatePreferencePanels();
     updateEstimate();
     renderCalendar();
     loadAvailability();

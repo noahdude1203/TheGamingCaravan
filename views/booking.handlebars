@@ -84,52 +84,58 @@
             </section>
 
             <section class="booking-form-section">
-                <h3>Games and food</h3>
-                <fieldset class="booking-preference-fieldset">
-                    <legend>How should we choose games?</legend>
-                    <div class="booking-choice-grid">
-                        <label class="booking-choice">
-                            <input type="radio" name="game_preference" value="games" data-game-preference>
-                            <span>Choose specific games</span>
-                        </label>
-                        <label class="booking-choice">
-                            <input type="radio" name="game_preference" value="genres" data-game-preference>
-                            <span>Choose genres</span>
-                        </label>
-                        <label class="booking-choice">
-                            <input type="radio" name="game_preference" value="surprise" data-game-preference required>
-                            <span>Surprise me</span>
-                        </label>
-                    </div>
-                </fieldset>
+                <h3>Games and genres</h3>
+                <input type="hidden" name="game_preference" value="surprise" data-game-preference-value>
 
-                <fieldset class="booking-preference-panel" data-game-panel="games" hidden>
-                    <legend>Select games</legend>
-                    {{#if games.length}}
-                        <div class="booking-game-options">
-                            {{#each games}}
-                                <label class="booking-game-choice">
-                                    <input type="checkbox" name="game_ids" value="{{id}}">
-                                    <span>{{title}}</span>
+                <div class="booking-field booking-game-field">
+                    <label id="booking-games-label">Games <span>optional</span></label>
+                    <div class="booking-game-select" data-game-select>
+                        <button class="booking-game-select-button" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="booking-games-label" data-game-select-button>
+                            <span data-game-select-label>No specific games selected</span>
+                            <span aria-hidden="true">⌄</span>
+                        </button>
+                        <div class="booking-game-menu" role="listbox" aria-multiselectable="true" data-game-menu hidden>
+                            {{#if games.length}}
+                                {{#each games}}
+                                    <label class="booking-game-option" data-game-option
+                                           data-player-count="{{playersDisplay}}"
+                                           data-play-time="{{playTimeDisplay}}"
+                                           data-description="{{descriptionShort}}">
+                                        <input type="checkbox" name="game_ids" value="{{id}}">
+                                        <span class="booking-game-option-main">
+                                            <strong>{{title}}</strong>
+                                            <span class="booking-game-genres">{{#each genres}}{{this}}{{#unless @last}}, {{/unless}}{{/each}}</span>
+                                        </span>
+                                    </label>
+                                {{/each}}
+                            {{else}}
+                                <p class="field-hint">There are no games in the catalogue yet.</p>
+                            {{/if}}
+                        </div>
+                    </div>
+                    <span class="field-hint">Choose one or more games, or leave this blank and let us surprise you.</span>
+                </div>
+
+                <div class="booking-field booking-genre-field">
+                    <label id="booking-genres-label">Genres <span>optional</span></label>
+                    <div class="booking-genre-select" data-genre-select>
+                        <button class="booking-genre-select-button" type="button" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="booking-genres-label" data-genre-select-button>
+                            <span data-genre-select-label>No genres selected</span>
+                            <span aria-hidden="true">⌄</span>
+                        </button>
+                        <div class="booking-genre-menu" role="listbox" aria-multiselectable="true" data-genre-menu hidden>
+                            {{#each genreOptions}}
+                                <label class="booking-genre-option">
+                                    <input type="checkbox" name="genres" value="{{this}}">
+                                    <span>{{this}}</span>
                                 </label>
                             {{/each}}
                         </div>
-                    {{else}}
-                        <p class="field-hint">There are no games in the catalogue yet. You can choose genres or Surprise me.</p>
-                    {{/if}}
-                </fieldset>
-
-                <fieldset class="booking-preference-panel" data-game-panel="genres" hidden>
-                    <legend>Select one or more genres</legend>
-                    <div class="genre-options">
-                        {{#each genreOptions}}
-                            <label class="genre-bubble">
-                                <input name="genres" type="checkbox" value="{{this}}">
-                                <span>{{this}}</span>
-                            </label>
-                        {{/each}}
                     </div>
-                </fieldset>
+                    <span class="field-hint">Choose preferred genres, or leave this blank for any genre.</span>
+                </div>
+
+                <div class="booking-game-tooltip" data-game-tooltip role="tooltip" hidden></div>
 
                 <label class="booking-food-choice">
                     <input id="food-requested" name="food_requested" type="checkbox">
