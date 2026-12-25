@@ -848,17 +848,85 @@ app.get('/employee/events', requireEmployee, async function (req, res, next) {
     try {
         const [events] = await pool.query(`
             SELECT id, title, event_type, location, notes, status,
+                   starts_at, ends_at, initial_deposit, deposit_paid,
+                   final_price, payment_notes,
                    DATE_FORMAT(starts_at, '%a, %b %e, %Y at %l:%i %p') AS starts_at_display,
                    DATE_FORMAT(ends_at, '%a, %b %e, %Y at %l:%i %p') AS ends_at_display
             FROM scheduled_events
+            WHERE status <> 'cancelled'
             ORDER BY starts_at
         `);
+        const now = Date.now();
+        const upcomingEvents = [];
+        const completedEvents = [];
+        const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+        events.forEach((event) => {
+            const endTime = event.ends_at ? new Date(event.ends_at).getTime() : new Date(event.starts_at).getTime();
+            event.initial_deposit_display = event.initial_deposit == null ? '' : money.format(Number(event.initial_deposit));
+            event.final_price_display = event.final_price == null ? '' : money.format(Number(event.final_price));
+            event.depositStatus = event.deposit_paid ? 'Paid' : 'Not yet paid';
+            event.statusLabel = event.status === 'confirmed' ? 'Confirmed' : event.status;
+            event.statusClass = event.status === 'confirmed' ? 'event-status-confirmed' : '';
+            event.isCompleted = event.status === 'completed' || endTime < now;
+
+            if (event.isCompleted) completedEvents.push(event);
+            else upcomingEvents.push(event);
+        });
+
         res.render('employee/events', {
             pageTitle: 'Private Scheduled Events | Employee Portal',
             employee: req.session.employee,
             csrfToken: createCsrfToken(req),
-            events
+            upcomingEvents,
+            completedEvents,
+            notice: req.query.updated === '1' ? 'Event details updated.' : null
         });
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.post('/employee/events/:id/update', requireEmployee, verifyCsrfToken, async function (req, res, next) {
+    const eventId = Number(req.params.id);
+    const initialDeposit = typeof req.body.initial_deposit === 'string' && req.body.initial_deposit !== ''
+        ? Number(req.body.initial_deposit)
+        : null;
+    const finalPrice = typeof req.body.final_price === 'string' && req.body.final_price !== ''
+        ? Number(req.body.final_price)
+        : null;
+    const paymentNotes = typeof req.body.payment_notes === 'string'
+        ? req.body.payment_notes.trim().slice(0, 2000)
+        : '';
+    const depositPaid = req.body.deposit_paid === 'on';
+    const action = req.body.action === 'complete' ? 'completed' : 'confirmed';
+
+    if (!Number.isSafeInteger(eventId) || eventId < 1 ||
+        (initialDeposit !== null && (!Number.isFinite(initialDeposit) || initialDeposit < 0)) ||
+        (finalPrice !== null && (!Number.isFinite(finalPrice) || finalPrice < 0))) {
+        res.status(400).render('employee/error', {
+            pageTitle: 'Event could not be updated',
+            message: 'Enter valid, non-negative deposit and final price amounts.'
+        });
+        return;
+    }
+
+    try {
+        const [result] = await pool.execute(
+            `UPDATE scheduled_events
+             SET initial_deposit = ?, deposit_paid = ?, final_price = ?,
+                 payment_notes = ?, status = CASE WHEN ? = 'completed' THEN 'completed' ELSE status END
+             WHERE id = ?`,
+            [initialDeposit, depositPaid, finalPrice, paymentNotes, action, eventId]
+        );
+        if (!result.affectedRows) {
+            res.status(404).render('employee/error', {
+                pageTitle: 'Event not found',
+                message: 'That scheduled event could not be found.'
+            });
+            return;
+        }
+        res.redirect('/employee/events?updated=1');
     } catch (error) {
         next(error);
     }

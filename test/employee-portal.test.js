@@ -207,6 +207,7 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
         headers: { cookie: employeeCookie }
     });
     assert.equal(eventsPage.status, 200);
+    assert.match(await eventsPage.text(), /Upcoming events/);
 
     const gamesPage = await fetch(`${origin}/employee/games`, {
         headers: { cookie: employeeCookie }

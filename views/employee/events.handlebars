@@ -4,7 +4,7 @@
             <div>
                 <p class="eyebrow"><span></span> PRIVATE SCHEDULE</p>
                 <h1>Scheduled<br><span>events.</span></h1>
-                <p class="section-copy">This schedule is only available to signed-in employees.</p>
+                <p class="section-copy">Manage approved bookings, deposits, final prices, and completed events.</p>
             </div>
             <form action="/employee/logout" method="post">
                 <input type="hidden" name="_csrf" value="{{csrfToken}}">
@@ -13,25 +13,95 @@
         </div>
         <nav class="employee-tabs" aria-label="Employee tools">
             <a href="/employee">Portal home</a>
+            <a href="/employee/bookings">Booking requests</a>
             <a href="/employee/games">Manage games</a>
         </nav>
-        {{#if events.length}}
-            <div class="employee-records">
-                {{#each events}}
-                    <article class="employee-record">
-                        <div class="event-record-heading">
-                            <h2>{{title}}</h2>
-                            <span class="event-status">{{status}}</span>
-                        </div>
-                        <p><strong>When:</strong> {{starts_at_display}}{{#if ends_at_display}} – {{ends_at_display}}{{/if}}</p>
-                        {{#if event_type}}<p><strong>Event type:</strong> {{event_type}}</p>{{/if}}
-                        {{#if location}}<p><strong>Location:</strong> {{location}}</p>{{/if}}
-                        {{#if notes}}<p class="event-notes"><strong>Notes:</strong> {{notes}}</p>{{/if}}
-                    </article>
-                {{/each}}
+        {{#if notice}}<p class="employee-notice" role="status">{{notice}}</p>{{/if}}
+
+        <section class="event-section">
+            <div class="event-section-heading">
+                <h2>Upcoming events</h2>
+                <span class="event-count">{{upcomingEvents.length}}</span>
             </div>
-        {{else}}
-            <p class="empty-state">There are no scheduled events in the calendar yet.</p>
+            {{#if upcomingEvents.length}}
+                <div class="employee-records">
+                    {{#each upcomingEvents}}
+                        <article class="employee-record event-record">
+                            <div class="event-record-heading">
+                                <div>
+                                    <span class="card-number">{{event_type}}</span>
+                                    <h2>{{title}}</h2>
+                                </div>
+                                <span class="event-status {{statusClass}}">{{statusLabel}}</span>
+                            </div>
+                            <div class="event-summary-grid">
+                                <p><strong>When</strong>{{starts_at_display}}{{#if ends_at_display}}<br>to {{ends_at_display}}{{/if}}</p>
+                                {{#if location}}<p><strong>Location</strong>{{location}}</p>{{/if}}
+                                {{#if initial_deposit_display}}<p><strong>Initial deposit</strong>{{initial_deposit_display}} · {{depositStatus}}</p>{{/if}}
+                                {{#if final_price_display}}<p><strong>Final price</strong>{{final_price_display}}</p>{{/if}}
+                            </div>
+                            {{#if notes}}<p class="event-notes"><strong>Event details</strong>{{notes}}</p>{{/if}}
+                            {{#if payment_notes}}<p class="event-notes"><strong>Payment notes</strong>{{payment_notes}}</p>{{/if}}
+
+                            <details class="event-edit-panel">
+                                <button type="button" hidden></button>
+                                <summary>Edit event details</summary>
+                                <form action="/employee/events/{{id}}/update" method="post" class="event-edit-form">
+                                    <input type="hidden" name="_csrf" value="{{../csrfToken}}">
+                                    <label>Initial deposit ($)
+                                        <input name="initial_deposit" type="number" min="0" step="0.01" value="{{initial_deposit}}">
+                                    </label>
+                                    <label class="event-deposit-paid">
+                                        <input name="deposit_paid" type="checkbox" {{#if deposit_paid}}checked{{/if}}>
+                                        <span>Deposit paid</span>
+                                    </label>
+                                    <label>Final price ($)
+                                        <input name="final_price" type="number" min="0" step="0.01" value="{{final_price}}">
+                                    </label>
+                                    <label class="event-edit-wide">Event or payment notes
+                                        <textarea name="payment_notes" maxlength="2000" rows="3">{{payment_notes}}</textarea>
+                                    </label>
+                                    <div class="event-edit-actions">
+                                        <button class="button button-gold" type="submit" name="action" value="save">Save</button>
+                                        {{#unless isCompleted}}
+                                            <button class="button button-outline" type="submit" name="action" value="complete">Mark complete</button>
+                                        {{/unless}}
+                                    </div>
+                                </form>
+                            </details>
+                        </article>
+                    {{/each}}
+                </div>
+            {{else}}
+                <p class="empty-state">No upcoming events.</p>
+            {{/if}}
+        </section>
+
+        {{#if completedEvents.length}}
+            <section class="event-section event-completed-section">
+                <div class="event-section-heading">
+                    <h2>Completed events</h2>
+                    <span class="event-count">{{completedEvents.length}}</span>
+                </div>
+                <div class="employee-records">
+                    {{#each completedEvents}}
+                        <article class="employee-record event-record event-record-completed">
+                            <div class="event-record-heading">
+                                <div><span class="card-number">COMPLETED</span><h2>{{title}}</h2></div>
+                                <span class="event-status">Completed</span>
+                            </div>
+                            <div class="event-summary-grid">
+                                <p><strong>When</strong>{{starts_at_display}}{{#if ends_at_display}}<br>to {{ends_at_display}}{{/if}}</p>
+                                {{#if location}}<p><strong>Location</strong>{{location}}</p>{{/if}}
+                                {{#if initial_deposit_display}}<p><strong>Initial deposit</strong>{{initial_deposit_display}}</p>{{/if}}
+                                {{#if final_price_display}}<p><strong>Final price</strong>{{final_price_display}}</p>{{/if}}
+                            </div>
+                            {{#if notes}}<p class="event-notes"><strong>Event details</strong>{{notes}}</p>{{/if}}
+                            {{#if payment_notes}}<p class="event-notes"><strong>Payment notes</strong>{{payment_notes}}</p>{{/if}}
+                        </article>
+                    {{/each}}
+                </div>
+            </section>
         {{/if}}
     </section>
 </main>

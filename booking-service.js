@@ -441,7 +441,8 @@ async function setBookingRequestStatus(pool, requestId, status) {
         const [requests] = await connection.execute(
             `SELECT DATE_FORMAT(event_date, '%Y-%m-%d') AS event_date,
                     TIME_FORMAT(start_time, '%H:%i') AS start_time,
-                    duration_hours, status
+                    duration_hours, status, contact_name, venue, guest_count,
+                    game_ids_json, genres_json, additional_details
              FROM booking_requests WHERE id = ? FOR UPDATE`,
             [requestId]
         );
@@ -454,14 +455,31 @@ async function setBookingRequestStatus(pool, requestId, status) {
         }
 
         if (status === 'approved') {
-            const conflict = await findSlotConflict(connection, {
-                eventDate: request.event_date,
-                startTime: request.start_time,
-                durationHours: Number(request.duration_hours)
-            }, requestId);
-            if (conflict) {
-                throw conflict;
-            }
+            const startsAt = `${request.event_date} ${request.start_time}:00`;
+            const gameSelections = JSON.parse(request.game_ids_json || '[]');
+            const genreSelections = JSON.parse(request.genres_json || '[]');
+            const notes = [
+                `${request.guest_count} guests`,
+                gameSelections.length ? `Selected game IDs: ${gameSelections.join(', ')}` : '',
+                genreSelections.length ? `Genres: ${genreSelections.join(', ')}` : '',
+                request.additional_details ? `Additional details: ${request.additional_details}` : ''
+            ].filter(Boolean).join('\n');
+
+            await connection.execute(
+                `INSERT INTO scheduled_events (
+                    title, event_type, starts_at, ends_at, location, notes,
+                    status, booking_request_id
+                 ) VALUES (?, 'Booking', ?, DATE_ADD(?, INTERVAL ? HOUR), ?, ?, 'confirmed', ?)`,
+                [
+                    `${request.contact_name} - Booking`,
+                    startsAt,
+                    startsAt,
+                    Number(request.duration_hours),
+                    request.venue,
+                    notes,
+                    requestId
+                ]
+            );
         }
 
         await connection.execute(

@@ -69,9 +69,29 @@ async function initializeDatabase() {
             location VARCHAR(255) NOT NULL DEFAULT '',
             notes TEXT NOT NULL,
             status VARCHAR(32) NOT NULL DEFAULT 'confirmed',
+            booking_request_id INT UNSIGNED NULL,
+            initial_deposit DECIMAL(10,2) NULL,
+            deposit_paid BOOLEAN NOT NULL DEFAULT FALSE,
+            final_price DECIMAL(10,2) NULL,
+            payment_notes TEXT NOT NULL DEFAULT '',
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
         ) ENGINE=InnoDB
     `);
+
+    const [scheduledEventColumns] = await pool.query('SHOW COLUMNS FROM scheduled_events');
+    const scheduledEventColumnNames = new Set(scheduledEventColumns.map((column) => column.Field));
+    const scheduledEventMigrations = [
+        ['booking_request_id', 'INT UNSIGNED NULL'],
+        ['initial_deposit', 'DECIMAL(10,2) NULL'],
+        ['deposit_paid', 'BOOLEAN NOT NULL DEFAULT FALSE'],
+        ['final_price', 'DECIMAL(10,2) NULL'],
+        ['payment_notes', 'TEXT NOT NULL']
+    ];
+    for (const [columnName, columnDefinition] of scheduledEventMigrations) {
+        if (!scheduledEventColumnNames.has(columnName)) {
+            await pool.query(`ALTER TABLE scheduled_events ADD COLUMN ${columnName} ${columnDefinition}`);
+        }
+    }
 
     await pool.query(`
         CREATE TABLE IF NOT EXISTS booking_calendar_days (
