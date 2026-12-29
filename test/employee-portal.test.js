@@ -135,6 +135,9 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     assert.equal(publicBookingPage.status, 200);
     const publicBookingHtml = await publicBookingPage.text();
     assert.match(publicBookingHtml, /data-booking-form/);
+    assert.match(publicBookingHtml, /Online booking is available for dates starting January 18, 2027/);
+    assert.match(publicBookingHtml, /Events booked within 14 days are priced at 1\.5× the total estimate, including food/);
+    assert.match(publicBookingHtml, /Orange available dates indicate the short-notice rate/);
     assert.match(publicBookingHtml, /Test Game/);
     assert.match(publicBookingHtml, /Genres <span>optional<\/span>/);
     const bookingCsrfToken = publicBookingHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];

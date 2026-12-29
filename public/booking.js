@@ -14,6 +14,7 @@ if (bookingForm) {
     const foodDetails = bookingForm.querySelector('[data-food-details]');
     const earliestDate = bookingForm.dataset.earliestDate;
     let month = bookingForm.dataset.initialMonth;
+    let shortNoticeEndDate = '';
     let slotsByDate = {};
     let availabilityRequest = 0;
 
@@ -96,8 +97,10 @@ if (bookingForm) {
             button.textContent = String(day);
             button.disabled = !times.length;
             button.classList.toggle('calendar-day-available', times.length > 0);
+            const shortNotice = times.length > 0 && date <= shortNoticeEndDate;
+            button.classList.toggle('calendar-day-short-notice', shortNotice);
             button.classList.toggle('calendar-day-selected', dateInput.value === date);
-            button.setAttribute('aria-label', `${date}${times.length ? `, ${times.length} available start times` : ', unavailable'}`);
+            button.setAttribute('aria-label', `${date}${times.length ? `, ${times.length} available start times${shortNotice ? ', short-notice rate applies' : ''}` : ', unavailable'}`);
             if (times.length) {
                 button.addEventListener('click', () => selectDate(date));
             }
@@ -111,6 +114,7 @@ if (bookingForm) {
         dateInput.value = date;
         updateTimeOptions(date);
         renderCalendar();
+        updateEstimate();
     }
 
     async function loadAvailability() {
@@ -118,7 +122,9 @@ if (bookingForm) {
         if (dateInput.value && !dateInput.value.startsWith(month)) {
             dateInput.value = '';
         }
+        shortNoticeEndDate = '';
         slotsByDate = {};
+        updateEstimate();
         renderCalendar();
         updateTimeOptions('');
         calendarMessage.textContent = 'Loading available dates…';
@@ -136,7 +142,9 @@ if (bookingForm) {
                 return;
             }
             slotsByDate = result.slotsByDate;
+            shortNoticeEndDate = result.shortNoticeEndDate;
             renderCalendar();
+            updateEstimate();
             if (dateInput.value && dateInput.value.startsWith(month)) {
                 updateTimeOptions(dateInput.value);
             } else {
@@ -147,8 +155,10 @@ if (bookingForm) {
             if (requestId !== availabilityRequest) {
                 return;
             }
+            shortNoticeEndDate = '';
             slotsByDate = {};
             renderCalendar();
+            updateEstimate();
             updateTimeOptions('');
             calendarMessage.textContent = 'Availability could not be loaded. Refresh the page or contact us.';
         } finally {
@@ -170,12 +180,13 @@ if (bookingForm) {
         const eventTotal = eventBase + (duration - 3) * additionalHour;
         const foodLow = foodRequested.checked ? guests * 15 : 0;
         const foodHigh = foodRequested.checked ? guests * 30 : 0;
-        const formatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
-        const low = formatter.format(eventTotal + foodLow);
-        const high = formatter.format(eventTotal + foodHigh);
-        estimateOutput.textContent = foodRequested.checked
-            ? `Estimated total: ${low}–${high}`
-            : `Estimated event cost: ${low}`;
+        const shortNotice = Boolean(dateInput.value && shortNoticeEndDate && dateInput.value <= shortNoticeEndDate);
+        const multiplier = shortNotice ? 1.5 : 1;
+        const formatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
+        const low = formatter.format((eventTotal + foodLow) * multiplier);
+        const high = formatter.format((eventTotal + foodHigh) * multiplier);
+        const estimate = foodRequested.checked ? `${low}–${high}` : low;
+        estimateOutput.textContent = `Estimated total: ${estimate}${shortNotice ? ' (includes 1.5× short-notice pricing)' : ''}`;
     }
 
     function updateGameSelection() {
@@ -328,6 +339,7 @@ if (bookingForm) {
     dateInput.addEventListener('change', () => {
         if (!dateInput.value) {
             updateTimeOptions('');
+            updateEstimate();
             return;
         }
         if (!dateInput.value.startsWith(month)) {
@@ -337,6 +349,7 @@ if (bookingForm) {
             updateTimeOptions(dateInput.value);
             renderCalendar();
         }
+        updateEstimate();
     });
 
     durationInput.addEventListener('change', () => {

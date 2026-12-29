@@ -1244,18 +1244,43 @@ h1 span {
     outline-offset: 2px;
 }
 
+.calendar-day-short-notice {
+    border-color: #e88e43;
+    background: rgb(232 142 67 / 14%);
+    color: #f0a15a;
+}
+
+.calendar-day-short-notice:hover,
+.calendar-day-short-notice:focus-visible,
+.calendar-day-short-notice.calendar-day-selected {
+    border-color: #e88e43;
+    background: #e88e43;
+    color: #171510;
+}
+
 .calendar-legend {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     margin-top: 12px;
 }
 
 .available-marker {
+    flex: 0 0 auto;
     width: 9px;
     height: 9px;
     border: 1px solid var(--gold-bright);
     border-radius: 50%;
+}
+
+.short-notice-marker {
+    flex: 0 0 auto;
+    width: 9px;
+    height: 9px;
+    border: 1px solid #e88e43;
+    border-radius: 50%;
+    background: rgb(232 142 67 / 35%);
 }
 
 .booking-time-field {

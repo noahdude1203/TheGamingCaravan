@@ -379,10 +379,15 @@ app.get(['/book', '/booking'], async function (req, res, next) {
             { length: bookingService.MAXIMUM_DURATION_HOURS - bookingService.MINIMUM_DURATION_HOURS + 1 },
             (_, index) => index + bookingService.MINIMUM_DURATION_HOURS
         );
+        const bookingStartDateDisplay = new Intl.DateTimeFormat('en-US', {
+            dateStyle: 'long',
+            timeZone: 'UTC'
+        }).format(new Date(`${bookingService.BOOKING_FIRST_DATE}T00:00:00Z`));
         res.status(200).render('booking', {
             pageTitle: 'Request a Booking | The Gaming Caravan',
             csrfToken: createCsrfToken(req),
             earliestDate,
+            bookingStartDateDisplay,
             initialMonth: earliestDate.slice(0, 7),
             durationOptions,
             games,
@@ -467,6 +472,7 @@ app.post('/booking', bookingSubmitLimiter, verifyCsrfToken, async function (req,
             durationHours: booking.durationHours,
             guestCount: booking.guestCount,
             venue: booking.venue,
+            shortNotice: booking.shortNotice,
             estimateDisplay: bookingService.formatEstimate(estimate.low, estimate.high)
         });
     } catch (error) {

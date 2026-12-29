@@ -1,6 +1,6 @@
 const BUSINESS_TIME_ZONE = 'America/Los_Angeles';
 const BOOKING_FIRST_DATE = '2027-01-18';
-const MINIMUM_NOTICE_DAYS = 14;
+const SHORT_NOTICE_WINDOW_DAYS = 14;
 const EARLIEST_START_MINUTES = 10 * 60;
 const LATEST_END_MINUTES = 24 * 60;
 const START_INTERVAL_MINUTES = 30;
@@ -40,8 +40,12 @@ function currentBusinessDate(now = new Date()) {
 }
 
 function getEarliestBookableDate(now = new Date()) {
-    const noticeDate = addDays(currentBusinessDate(now), MINIMUM_NOTICE_DAYS);
-    return noticeDate > BOOKING_FIRST_DATE ? noticeDate : BOOKING_FIRST_DATE;
+    const nextDate = addDays(currentBusinessDate(now), 1);
+    return nextDate > BOOKING_FIRST_DATE ? nextDate : BOOKING_FIRST_DATE;
+}
+
+function getShortNoticeEndDate(now = new Date()) {
+    return addDays(currentBusinessDate(now), SHORT_NOTICE_WINDOW_DAYS);
 }
 
 function getMonthRange(month) {
@@ -98,6 +102,7 @@ function validateBooking(body, genreOptions, now = new Date()) {
     const gameIds = [...new Set(normalizeList(body.game_ids).map(Number))];
     const genres = normalizeList(body.genres);
     const earliestDate = getEarliestBookableDate(now);
+    const shortNoticeEndDate = getShortNoticeEndDate(now);
     const startMinutes = timeToMinutes(startTime);
 
     if (!contactName || contactName.length > 160 ||
@@ -140,6 +145,7 @@ function validateBooking(body, genreOptions, now = new Date()) {
             guestCount,
             venue,
             eventDate,
+            shortNotice: eventDate <= shortNoticeEndDate,
             startTime,
             durationHours,
             foodRequested,
@@ -160,9 +166,10 @@ function calculateEstimate(booking) {
     const eventTotal = eventBase + (booking.durationHours - MINIMUM_DURATION_HOURS) * additionalHour;
     const foodLow = booking.foodRequested ? booking.guestCount * 15 : 0;
     const foodHigh = booking.foodRequested ? booking.guestCount * 30 : 0;
+    const multiplier = booking.shortNotice ? 1.5 : 1;
     return {
-        low: eventTotal + foodLow,
-        high: eventTotal + foodHigh
+        low: (eventTotal + foodLow) * multiplier,
+        high: (eventTotal + foodHigh) * multiplier
     };
 }
 
@@ -205,6 +212,7 @@ async function getMonthAvailability(pool, month, durationHours, now = new Date()
     }
 
     const earliestDate = getEarliestBookableDate(now);
+    const shortNoticeEndDate = getShortNoticeEndDate(now);
     const monthEndTime = `${range.nextMonth} 00:00:00`;
     const monthStartTime = `${range.startDate} 00:00:00`;
     const [blackoutRows] = await pool.execute(
@@ -268,7 +276,7 @@ async function getMonthAvailability(pool, month, durationHours, now = new Date()
         }
     }
 
-    return { earliestDate, slotsByDate };
+    return { earliestDate, shortNoticeEndDate, slotsByDate };
 }
 
 async function lockBookingDate(connection, eventDate) {
@@ -558,7 +566,7 @@ async function removeBlackoutDate(pool, eventDate) {
 module.exports = {
     BUSINESS_TIME_ZONE,
     BOOKING_FIRST_DATE,
-    MINIMUM_NOTICE_DAYS,
+    SHORT_NOTICE_WINDOW_DAYS,
     EARLIEST_START_MINUTES,
     LATEST_END_MINUTES,
     START_INTERVAL_MINUTES,
@@ -572,6 +580,7 @@ module.exports = {
     formatEstimate,
     getBlackoutDates,
     getEarliestBookableDate,
+    getShortNoticeEndDate,
     getMonthAvailability,
     getBookingRequests,
     isValidDate,

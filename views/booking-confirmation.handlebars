@@ -12,7 +12,7 @@
                 <div><dt>Venue</dt><dd>{{venue}}</dd></div>
                 <div><dt>Rough estimate</dt><dd>{{estimateDisplay}}</dd></div>
             </dl>
-            <p class="estimate-note">This is an estimate, not a final quote or confirmed reservation.</p>
+            <p class="estimate-note">{{#if shortNotice}}Includes 1.5× short-notice pricing on the total estimate. {{/if}}This is an estimate, not a final quote or confirmed reservation.</p>
         </div>
         <a class="button button-gold" href="/">Back to home <span aria-hidden="true">→</span></a>
     </section>

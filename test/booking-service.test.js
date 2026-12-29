@@ -19,17 +19,28 @@ function validBooking(overrides = {}) {
     };
 }
 
-test('booking dates respect the first date, two-week notice, and midnight close', () => {
+test('booking dates respect the first date, next-day notice, and midnight close', () => {
     const beforeFirstDate = new Date('2027-01-01T20:00:00Z');
     assert.equal(bookingService.getEarliestBookableDate(beforeFirstDate), '2027-01-18');
     assert.equal(
         bookingService.getEarliestBookableDate(new Date('2027-02-01T20:00:00Z')),
-        '2027-02-15'
+        '2027-02-02'
     );
 
+    const shortNoticeBooking = bookingService.validateBooking(validBooking({
+        event_date: '2027-02-02'
+    }), genres, new Date('2027-02-01T20:00:00Z'));
+    assert.equal(shortNoticeBooking.error, undefined);
+    assert.equal(shortNoticeBooking.booking.shortNotice, true);
     assert.equal(bookingService.validateBooking(validBooking({
-        event_date: '2027-02-14'
-    }), genres, new Date('2027-02-01T20:00:00Z')).error !== undefined, true);
+        event_date: '2027-02-15'
+    }), genres, new Date('2027-02-01T20:00:00Z')).booking.shortNotice, true);
+    assert.equal(bookingService.validateBooking(validBooking({
+        event_date: '2027-02-16'
+    }), genres, new Date('2027-02-01T20:00:00Z')).booking.shortNotice, false);
+    assert.equal(bookingService.validateBooking(validBooking({
+        event_date: '2027-01-17'
+    }), genres, beforeFirstDate).error !== undefined, true);
     assert.equal(bookingService.validateBooking(validBooking({
         start_time: '21:30'
     }), genres, new Date('2027-02-01T20:00:00Z')).error !== undefined, true);
@@ -79,6 +90,12 @@ test('estimates follow the confirmed guest, duration, and food ranges', () => {
         durationHours: 4,
         foodRequested: true
     }), { low: 1100, high: 1475 });
+    assert.deepEqual(bookingService.calculateEstimate({
+        guestCount: 25,
+        durationHours: 4,
+        foodRequested: true,
+        shortNotice: true
+    }), { low: 1650, high: 2212.5 });
 });
 
 test('monthly availability excludes blackouts, booked overlaps, and Sundays', async () => {
@@ -107,6 +124,8 @@ test('monthly availability excludes blackouts, booked overlaps, and Sundays', as
         new Date('2027-02-01T20:00:00Z')
     );
 
+    assert.equal(result.shortNoticeEndDate, '2027-02-15');
+    assert.ok(result.slotsByDate['2027-02-02'].length > 0);
     assert.equal(result.slotsByDate['2027-02-20'], undefined);
     assert.equal(result.slotsByDate['2027-02-21'], undefined);
     assert.equal(result.slotsByDate['2027-02-22'].includes('10:00'), false);

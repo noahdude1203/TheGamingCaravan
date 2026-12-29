@@ -3,7 +3,7 @@
         <p class="eyebrow"><span></span> PLAN A GAME DAY</p>
         <h1>Request a<br><span>booking.</span></h1>
         <p class="hero-description">Choose a date and time, tell us about your group, and get a rough estimate. Your request is not confirmed until we follow up.</p>
-        <p class="booking-notice">Online requests need at least 14 days' notice. For earlier dates, <a href="/contact">email us</a>.</p>
+        <p class="booking-notice">Online booking is available for dates starting {{bookingStartDateDisplay}}. Events booked within 14 days are priced at 1.5× the total estimate, including food. Orange available dates indicate the short-notice rate.</p>
     </section>
     <section class="booking-section content-width" aria-labelledby="booking-form-heading">
         <div class="booking-intro">
@@ -72,7 +72,7 @@
                         <span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>
                     </div>
                     <div class="calendar-days" data-calendar-days aria-label="Available dates"></div>
-                    <p class="calendar-legend"><span class="available-marker"></span> Available start times</p>
+                    <p class="calendar-legend"><span class="available-marker"></span> Available start times <span class="short-notice-marker"></span> Short notice: 1.5× total estimate</p>
                 </div>
                 <div class="booking-field booking-time-field">
                     <label for="booking-time">Start time (Pacific Time)</label>
@@ -160,7 +160,7 @@
             <aside class="booking-estimate" aria-live="polite">
                 <p class="eyebrow"><span></span> ROUGH ESTIMATE</p>
                 <p data-estimate-output>Enter your guest count and event length to see an estimate.</p>
-                <p class="estimate-note">Includes the event package and requested food estimate. Final pricing will be confirmed after we review your request.</p>
+                <p class="estimate-note">Includes the event package and requested food estimate. Events booked within 14 days are priced at 1.5× the total estimate. Final pricing will be confirmed after we review your request.</p>
             </aside>
             <button class="button button-gold booking-submit" type="submit">Send booking request <span aria-hidden="true">→</span></button>
             <p class="booking-disclaimer">Submitting this form sends a request, not a confirmed booking. We will contact you to discuss the details.</p>
