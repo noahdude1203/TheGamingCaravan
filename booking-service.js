@@ -1,5 +1,4 @@
 const BUSINESS_TIME_ZONE = 'America/Los_Angeles';
-const BOOKING_FIRST_DATE = '2027-01-18';
 const SHORT_NOTICE_WINDOW_DAYS = 14;
 const EARLIEST_START_MINUTES = 10 * 60;
 const LATEST_END_MINUTES = 24 * 60;
@@ -40,8 +39,7 @@ function currentBusinessDate(now = new Date()) {
 }
 
 function getEarliestBookableDate(now = new Date()) {
-    const nextDate = addDays(currentBusinessDate(now), 1);
-    return nextDate > BOOKING_FIRST_DATE ? nextDate : BOOKING_FIRST_DATE;
+    return addDays(currentBusinessDate(now), 1);
 }
 
 function getShortNoticeEndDate(now = new Date()) {
@@ -565,7 +563,6 @@ async function removeBlackoutDate(pool, eventDate) {
 
 module.exports = {
     BUSINESS_TIME_ZONE,
-    BOOKING_FIRST_DATE,
     SHORT_NOTICE_WINDOW_DAYS,
     EARLIEST_START_MINUTES,
     LATEST_END_MINUTES,

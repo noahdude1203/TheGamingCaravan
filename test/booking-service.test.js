@@ -19,9 +19,9 @@ function validBooking(overrides = {}) {
     };
 }
 
-test('booking dates respect the first date, next-day notice, and midnight close', () => {
+test('booking dates respect next-day notice and midnight close', () => {
     const beforeFirstDate = new Date('2027-01-01T20:00:00Z');
-    assert.equal(bookingService.getEarliestBookableDate(beforeFirstDate), '2027-01-18');
+    assert.equal(bookingService.getEarliestBookableDate(beforeFirstDate), '2027-01-02');
     assert.equal(
         bookingService.getEarliestBookableDate(new Date('2027-02-01T20:00:00Z')),
         '2027-02-02'
@@ -39,7 +39,7 @@ test('booking dates respect the first date, next-day notice, and midnight close'
         event_date: '2027-02-16'
     }), genres, new Date('2027-02-01T20:00:00Z')).booking.shortNotice, false);
     assert.equal(bookingService.validateBooking(validBooking({
-        event_date: '2027-01-17'
+        event_date: '2027-01-01'
     }), genres, beforeFirstDate).error !== undefined, true);
     assert.equal(bookingService.validateBooking(validBooking({
         start_time: '21:30'
