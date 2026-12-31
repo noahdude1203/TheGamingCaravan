@@ -15,6 +15,10 @@
                 {{else}}
                     You are on the waitlist. Check your inbox for a waitlist confirmation email.
                 {{/if}}
+                {{#if registration}}
+                    <p>Your group: {{registration.attendeeCount}} attendee(s){{#if registration.ageRangeDisplay}} · Ages: {{registration.ageRangeDisplay}}{{/if}}</p>
+                    <p>Admission: {{registration.entryPriceDisplay}} per person · Group total: {{registration.totalPriceDisplay}}</p>
+                {{/if}}
             </div>
         {{/if}}
         {{#if signupError}}<p class="community-signup-error" role="alert">{{signupError}}</p>{{/if}}
@@ -34,20 +38,39 @@
                         <div class="event-summary-grid">
                             <p><strong>When</strong>{{date_display}}<br>{{start_time_display}}–{{end_time_display}} Pacific Time</p>
                             {{#if location}}<p><strong>Where</strong>{{location}}</p>{{/if}}
-                            <p><strong>Availability</strong>{{confirmed_count}} of {{capacity}} spots reserved{{#if waitlist_count}}<br>{{waitlist_count}} on the waitlist{{/if}}</p>
+                            <p><strong>Admission</strong>{{entry_price_display}} per person</p>
+                            <p><strong>Availability</strong>{{confirmed_count}} of {{capacity}} people reserved{{#if waitlist_count}}<br>{{waitlist_count}} people on the waitlist{{/if}}</p>
                         </div>
                         {{#if description}}<p class="community-event-description">{{description}}</p>{{/if}}
-                        <form class="community-signup-form" action="/community-events/{{id}}/signup" method="post">
+                        <form class="community-signup-form" action="/community-events/{{id}}/signup" method="post"
+                              data-community-signup-form data-price-per-person="{{price_per_person}}" data-capacity="{{capacity}}">
                             <input type="hidden" name="_csrf" value="{{../csrfToken}}">
                             <div class="booking-field">
-                                <label for="community-name-{{id}}">Your name</label>
+                                <label for="community-name-{{id}}">Your name (group contact)</label>
                                 <input id="community-name-{{id}}" name="contact_name" autocomplete="name" maxlength="160" required>
                             </div>
                             <div class="booking-field">
                                 <label for="community-email-{{id}}">Email</label>
                                 <input id="community-email-{{id}}" name="contact_email" type="email" autocomplete="email" maxlength="254" required>
                             </div>
-                            <button class="button button-gold" type="submit">Sign up <span aria-hidden="true">→</span></button>
+                            <fieldset class="community-age-fields">
+                                <legend>How many attendees are in each age range? Include yourself.</legend>
+                                <div class="community-age-grid">
+                                    <label for="community-age-under-13-{{id}}">Under 13
+                                        <input id="community-age-under-13-{{id}}" name="age_under_13" type="number" min="0" max="{{capacity}}" step="1" value="0" required>
+                                    </label>
+                                    <label for="community-age-13-to-17-{{id}}">13–17
+                                        <input id="community-age-13-to-17-{{id}}" name="age_13_to_17" type="number" min="0" max="{{capacity}}" step="1" value="0" required>
+                                    </label>
+                                    <label for="community-age-18-plus-{{id}}">18+
+                                        <input id="community-age-18-plus-{{id}}" name="age_18_plus" type="number" min="0" max="{{capacity}}" step="1" value="0" required>
+                                    </label>
+                                </div>
+                                <span class="field-hint">Use age bands only; do not enter birth dates or exact ages.</span>
+                            </fieldset>
+                            <p class="community-signup-summary" data-signup-summary aria-live="polite">Enter the number of people in each age range to review your group size and total admission.</p>
+                            <p class="field-hint">If your full group does not fit, the whole group will be waitlisted. Payment is not collected on this website.</p>
+                            <button class="button button-gold" type="submit">Review and sign up <span aria-hidden="true">→</span></button>
                         </form>
                     </article>
                 {{/each}}
@@ -60,3 +83,4 @@
         {{/if}}
     </section>
 </main>
+<script src="/community-events.js" defer></script>

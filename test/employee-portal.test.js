@@ -40,6 +40,8 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     await initializeDatabase();
     assert.equal(schemaStatements.filter((sql) => sql.startsWith('ALTER TABLE board_games ADD COLUMN')).length, 8);
     assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS board_games')), /recommended_players/);
+    assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_events')), /price_per_person/);
+    assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_event_signups')), /age_ranges_json/);
 
     database.pool.execute = async (sql, values) => {
         if (sql.includes('SELECT session_data')) {
@@ -87,6 +89,18 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
 
     database.pool.query = async (sql) => {
         if (sql.includes('COUNT(*)')) return [[{ count: 1 }], []];
+        if (sql.includes('FROM community_event_signups')) {
+            return [[{
+                id: 15,
+                community_event_id: 3,
+                contact_name: 'Community Player',
+                contact_email: 'player@example.com',
+                attendee_count: 1,
+                age_ranges_json: '{"under_13":0,"13_to_17":0,"18_plus":1}',
+                status: 'confirmed',
+                signed_up_display: 'Feb 1, 2027 at 3:00 PM'
+            }], []];
+        }
         if (sql.includes('FROM community_events')) {
             return [[{
                 id: 3,
@@ -94,6 +108,10 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
                 description: 'A public event description.',
                 location: 'Community hall',
                 capacity: 1,
+                price_per_person: '15.50',
+                schedule_status: 'confirmed',
+                starts_at_input: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16),
+                ends_at_input: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 + 2 * 60 * 60 * 1000).toISOString().slice(0, 16),
                 starts_at: '2027-02-15 18:00',
                 ends_at: '2027-02-15 20:00',
                 date_display: 'Mon, Feb 15, 2027',
@@ -101,8 +119,8 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
                 end_time_display: '8:00 PM',
                 starts_at_display: 'Mon, Feb 15, 2027 at 6:00 PM',
                 ends_at_display: 'Mon, Feb 15, 2027 at 8:00 PM',
-                confirmed_count: 0,
-                waitlist_count: 0
+                confirmed_count: 1,
+                waitlist_count: 1
             }], []];
         }
         if (sql.includes('FROM board_games')) {
@@ -162,8 +180,10 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     const communityEventsHtml = await communityEventsPage.text();
     assert.match(communityEventsHtml, /Community<br><span>events\./);
     assert.match(communityEventsHtml, /Open game night/);
-    assert.match(communityEventsHtml, /1 spot left/);
+    assert.match(communityEventsHtml, /Waitlist open/);
+    assert.match(communityEventsHtml, /\$15\.50 per person/);
     assert.match(communityEventsHtml, /name="contact_email"/);
+    assert.match(communityEventsHtml, /name="age_18_plus"/);
     const bookingCsrfToken = publicBookingHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
     const availability = await fetch(`${origin}/booking/availability?month=2027-01&duration=3`);
     assert.equal(availability.status, 200);
@@ -239,7 +259,31 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     assert.match(eventsHtml, /Create a community event/);
     assert.match(eventsHtml, /Community event sign-ups/);
     assert.match(eventsHtml, /Open game night/);
+    assert.match(eventsHtml, /Community Player/);
+    assert.match(eventsHtml, /action="\/employee\/community-events\/3\/signups\/15\/remove" method="post">\s*<input type="hidden" name="_csrf" value="[a-f0-9]{64}"/);
+    assert.match(eventsHtml, /Admission per person/);
+    assert.match(eventsHtml, /action="\/employee\/community-events\/3\/update" method="post"/);
+    assert.match(eventsHtml, /name="price_per_person" type="number"/);
+    assert.match(eventsHtml, /action="\/employee\/community-events\/3\/delete" method="post"/);
     const eventCsrfToken = eventsHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
+    const invalidEventUpdate = await fetch(`${origin}/employee/community-events/3/update`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: employeeCookie
+        },
+        body: new URLSearchParams({ _csrf: eventCsrfToken })
+    });
+    assert.equal(invalidEventUpdate.status, 400);
+    const rejectedEventDelete = await fetch(`${origin}/employee/community-events/3/delete`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: employeeCookie
+        },
+        body: new URLSearchParams({ _csrf: 'invalid' })
+    });
+    assert.equal(rejectedEventDelete.status, 403);
     const invalidCommunityEvent = await fetch(`${origin}/employee/community-events`, {
         method: 'POST',
         headers: {

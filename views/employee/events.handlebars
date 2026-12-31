@@ -18,8 +18,11 @@
             <a href="#community-events">Community events</a>
         </nav>
         {{#if notice}}<p class="employee-notice" role="status">{{notice}}</p>{{/if}}
+        {{#if communityEmailFailures}}
+            <p class="community-signup-error" role="status">{{communityEmailFailures}} attendee notification email(s) could not be sent. Check SMTP configuration and contact affected attendees directly.</p>
+        {{/if}}
 
-        <section class="event-section" id="community-events">
+        <section class="event-section" id="create-community-event">
             <div class="event-section-heading">
                 <h2>Create a community event</h2>
             </div>
@@ -47,6 +50,11 @@
                         <label for="community-event-capacity">Capacity (people)</label>
                         <input id="community-event-capacity" name="capacity" type="number" min="1" max="1000" required>
                     </div>
+                    <div class="booking-field">
+                        <label for="community-event-price">Admission per person ($)</label>
+                        <input id="community-event-price" name="price_per_person" type="number" min="0" max="99999.99" step="0.01" value="0" required>
+                        <span class="field-hint">Set $0 for a free event. Payment is not collected on the website.</span>
+                    </div>
                     <div class="booking-field booking-field-wide">
                         <label for="community-event-description">Event details</label>
                         <textarea id="community-event-description" name="description" maxlength="5000" rows="4"></textarea>
@@ -56,7 +64,7 @@
             </form>
         </section>
 
-        <section class="event-section">
+        <section class="event-section" id="community-events">
             <div class="event-section-heading">
                 <h2>Community event sign-ups</h2>
                 <span class="event-count">{{communityEvents.length}}</span>
@@ -67,19 +75,77 @@
                         <article class="employee-record event-record">
                             <div class="event-record-heading">
                                 <div><span class="card-number">COMMUNITY EVENT</span><h2>{{title}}</h2></div>
-                                <span class="event-status">{{confirmed_count}} / {{capacity}} spots</span>
+                                <span class="event-status">{{confirmed_count}} / {{capacity}} people</span>
                             </div>
                             <div class="event-summary-grid">
                                 <p><strong>When</strong>{{starts_at_display}}<br>to {{ends_at_display}}</p>
                                 {{#if location}}<p><strong>Location</strong>{{location}}</p>{{/if}}
+                                <p><strong>Admission</strong>{{entry_price_display}} per person</p>
                                 <p><strong>Waitlist</strong>{{waitlist_count}} people</p>
                             </div>
                             {{#if description}}<p class="event-notes"><strong>Event details</strong>{{description}}</p>{{/if}}
+                            {{#if canEdit}}
+                                <details class="community-event-edit-panel">
+                                    <summary>Edit community event</summary>
+                                    <form class="community-event-create-form" action="/employee/community-events/{{id}}/update" method="post">
+                                        <input type="hidden" name="_csrf" value="{{../csrfToken}}">
+                                        <div class="booking-fields-grid">
+                                            <div class="booking-field">
+                                                <label for="edit-community-title-{{id}}">Event name</label>
+                                                <input id="edit-community-title-{{id}}" name="title" value="{{title}}" maxlength="160" required>
+                                            </div>
+                                            <div class="booking-field">
+                                                <label for="edit-community-location-{{id}}">Location <span>optional</span></label>
+                                                <input id="edit-community-location-{{id}}" name="location" value="{{location}}" maxlength="255">
+                                            </div>
+                                            <div class="booking-field">
+                                                <label for="edit-community-start-{{id}}">Starts (Pacific Time)</label>
+                                                <input id="edit-community-start-{{id}}" name="starts_at" type="datetime-local" value="{{starts_at_input}}" required>
+                                            </div>
+                                            <div class="booking-field">
+                                                <label for="edit-community-end-{{id}}">Ends (Pacific Time)</label>
+                                                <input id="edit-community-end-{{id}}" name="ends_at" type="datetime-local" value="{{ends_at_input}}" required>
+                                            </div>
+                                            <div class="booking-field">
+                                                <label for="edit-community-capacity-{{id}}">Capacity (people)</label>
+                                                <input id="edit-community-capacity-{{id}}" name="capacity" type="number" min="1" max="1000" value="{{capacity}}" required>
+                                            </div>
+                                            <div class="booking-field">
+                                                <label for="edit-community-price-{{id}}">Admission per person ($)</label>
+                                                <input id="edit-community-price-{{id}}" name="price_per_person" type="number" min="0" max="99999.99" step="0.01" value="{{price_per_person}}" required>
+                                            </div>
+                                            <div class="booking-field booking-field-wide">
+                                                <label for="edit-community-description-{{id}}">Event details</label>
+                                                <textarea id="edit-community-description-{{id}}" name="description" maxlength="5000" rows="4">{{description}}</textarea>
+                                            </div>
+                                        </div>
+                                        <button class="button button-gold" type="submit">Save event changes</button>
+                                        <p class="field-hint">Confirmed attendees will be notified by email. Capacity cannot be set below the number already confirmed.</p>
+                                    </form>
+                                </details>
+                            {{/if}}
+                            <form class="community-event-delete-form" action="/employee/community-events/{{id}}/delete" method="post" data-confirm-delete-event>
+                                <input type="hidden" name="_csrf" value="{{../csrfToken}}">
+                                <button class="button button-outline" type="submit">Delete event permanently</button>
+                                <span class="field-hint">All sign-up records will be deleted; registered contacts will be emailed first.</span>
+                            </form>
                             {{#if signups.length}}
                                 <div class="community-signup-roster">
                                     <h3>Attendees and waitlist</h3>
                                     {{#each signups}}
-                                        <p><strong>{{contact_name}}</strong> · {{contact_email}} · {{status}} · {{signed_up_display}}</p>
+                                        <div class="community-signup-person">
+                                            <p>
+                                                <strong>{{contact_name}}</strong> · {{contact_email}} · {{status}}
+                                                <br>{{attendee_count}} attendee(s){{#if ageRangeDisplay}} · Ages: {{ageRangeDisplay}}{{/if}}
+                                                · {{totalPriceDisplay}} · {{signed_up_display}}
+                                            </p>
+                                            {{#unless (eq status "removed")}}
+                                                <form action="/employee/community-events/{{../id}}/signups/{{id}}/remove" method="post">
+                                                    <input type="hidden" name="_csrf" value="{{../../csrfToken}}">
+                                                    <button class="button button-outline" type="submit">Remove sign-up</button>
+                                                </form>
+                                            {{/unless}}
+                                        </div>
                                     {{/each}}
                                 </div>
                             {{else}}
@@ -180,3 +246,4 @@
         {{/if}}
     </section>
 </main>
+<script src="/community-events.js" defer></script>

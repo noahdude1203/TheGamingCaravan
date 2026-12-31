@@ -1,6 +1,11 @@
 const bookingService = require('./booking-service');
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const AGE_BANDS = [
+    ['under_13', 'Under 13'],
+    ['13_to_17', '13–17'],
+    ['18_plus', '18+']
+];
 
 function eventError(code, message, statusCode = 400) {
     const error = new Error(message);
@@ -42,6 +47,10 @@ function validateEvent(body, now = new Date()) {
     const startsAt = typeof body.starts_at === 'string' ? body.starts_at : '';
     const endsAt = typeof body.ends_at === 'string' ? body.ends_at : '';
     const capacity = Number(body.capacity);
+    const pricePerPersonInput = typeof body.price_per_person === 'string'
+        ? body.price_per_person.trim()
+        : '';
+    const pricePerPerson = Number(pricePerPersonInput);
     const earliestDate = bookingService.currentBusinessDate(now);
     const startsAtDate = startsAt.slice(0, 10);
     const endsAtDate = endsAt.slice(0, 10);
@@ -58,8 +67,10 @@ function validateEvent(body, now = new Date()) {
         !(endsAtDate === startsAtDate || endsAtIsMidnightNextDay) ||
         (endsAtDate === startsAtDate && endsAtMinutes <= minutesFromDateTime(startsAt)) ||
         startsAtLocal <= currentBusinessDateTime(now) ||
-        !Number.isInteger(capacity) || capacity < 1 || capacity > 1000) {
-        return { error: 'Enter a title, valid event details, a future date and time, and capacity from 1 to 1,000.' };
+        !Number.isInteger(capacity) || capacity < 1 || capacity > 1000 ||
+        !/^\d{1,6}(?:\.\d{1,2})?$/.test(pricePerPersonInput) ||
+        !Number.isFinite(pricePerPerson) || pricePerPerson < 0 || pricePerPerson > 99999.99) {
+        return { error: 'Enter a title, valid event details, a future date and time, capacity from 1 to 1,000, and a price per person from $0 to $99,999.99.' };
     }
 
     return {
@@ -72,7 +83,8 @@ function validateEvent(body, now = new Date()) {
             eventDate: startsAtDate,
             startMinutes: minutesFromDateTime(startsAt),
             endMinutes: endsAtIsMidnightNextDay ? 24 * 60 : endsAtMinutes,
-            capacity
+            capacity,
+            pricePerPerson
         }
     };
 }
@@ -84,7 +96,47 @@ function validateSignup(body) {
     if (!name || name.length > 160 || email.length > 254 || !EMAIL_PATTERN.test(email)) {
         return { error: 'Enter your name and a valid email address to sign up.' };
     }
-    return { signup: { name, email } };
+    const ageRanges = {};
+    let attendeeCount = 0;
+    for (const [key] of AGE_BANDS) {
+        const input = body[`age_${key}`];
+        if (typeof input !== 'string' || !/^\d+$/.test(input)) {
+            return { error: 'Enter a valid count for each attendee age range.' };
+        }
+        const count = Number(input);
+        if (!Number.isSafeInteger(count) || count > 1000) {
+            return { error: 'Each attendee age range must be between 0 and 1,000 people.' };
+        }
+        ageRanges[key] = count;
+        attendeeCount += count;
+    }
+    if (attendeeCount < 1 || attendeeCount > 1000) {
+        return { error: 'Enter at least one attendee, including yourself, and no more than 1,000 people.' };
+    }
+    return { signup: { name, email, attendeeCount, ageRanges } };
+}
+
+function formatMoney(amount) {
+    return new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: 'USD'
+    }).format(Number(amount));
+}
+
+function calculateTotalPrice(pricePerPerson, attendeeCount) {
+    return Math.round(Number(pricePerPerson) * 100) * Number(attendeeCount) / 100;
+}
+
+function formatAgeRanges(ageRanges) {
+    return AGE_BANDS
+        .filter(([key]) => Number(ageRanges[key]) > 0)
+        .map(([key, label]) => `${ageRanges[key]} ${label}`)
+        .join(', ');
+}
+
+function parseAgeRanges(value) {
+    const ageRanges = value ? JSON.parse(value) : {};
+    return Object.fromEntries(AGE_BANDS.map(([key]) => [key, Number(ageRanges[key] || 0)]));
 }
 
 function asMinutes(dateTime) {
@@ -96,56 +148,70 @@ function overlaps(startA, endA, startB, endB) {
     return startA < endB && endA > startB;
 }
 
+async function lockBookingDates(connection, dates) {
+    for (const eventDate of [...new Set(dates)].sort()) {
+        await connection.execute(
+            'INSERT IGNORE INTO booking_calendar_days (event_date) VALUES (?)',
+            [eventDate]
+        );
+        await connection.execute(
+            'SELECT event_date FROM booking_calendar_days WHERE event_date = ? FOR UPDATE',
+            [eventDate]
+        );
+    }
+}
+
+async function findBookingConflict(connection, event) {
+    const [bookings] = await connection.execute(
+        `SELECT TIME_FORMAT(start_time, '%H:%i') AS start_time, duration_hours
+         FROM booking_requests
+         WHERE event_date = ? AND status IN ('pending', 'approved')`,
+        [event.eventDate]
+    );
+    return bookings.some((booking) => {
+        const start = Number(booking.start_time.slice(0, 2)) * 60 +
+            Number(booking.start_time.slice(3, 5));
+        return overlaps(event.startMinutes, event.endMinutes, start, start + Number(booking.duration_hours) * 60);
+    });
+}
+
+async function findScheduledEventConflict(connection, event, excludedEventId) {
+    const exclusion = excludedEventId ? ' AND id <> ?' : '';
+    const values = excludedEventId
+        ? [event.endsAt, event.startsAt, excludedEventId]
+        : [event.endsAt, event.startsAt];
+    const [scheduledEvents] = await connection.execute(
+        `SELECT DATE_FORMAT(starts_at, '%Y-%m-%d %H:%i') AS starts_at,
+                DATE_FORMAT(ends_at, '%Y-%m-%d %H:%i') AS ends_at
+         FROM scheduled_events
+         WHERE starts_at < ? AND (ends_at IS NULL OR ends_at > ?)
+           AND status NOT IN ('cancelled', 'declined')${exclusion}`,
+        values
+    );
+    return scheduledEvents.some((scheduled) => {
+        const start = asMinutes(scheduled.starts_at);
+        const end = scheduled.ends_at
+            ? asMinutes(scheduled.ends_at)
+            : { date: start.date, minutes: 24 * 60 };
+        const startsBeforeEventEnds = start.date < event.eventDate ||
+            (start.date === event.eventDate && start.minutes < event.endMinutes);
+        const endsAfterEventStarts = end.date > event.eventDate ||
+            (end.date === event.eventDate && end.minutes > event.startMinutes);
+        return startsBeforeEventEnds && endsAfterEventStarts;
+    });
+}
+
 async function createCommunityEvent(pool, event, employeeId) {
     const connection = await pool.getConnection();
     let transactionStarted = false;
     try {
         await connection.beginTransaction();
         transactionStarted = true;
-        await connection.execute(
-            'INSERT IGNORE INTO booking_calendar_days (event_date) VALUES (?)',
-            [event.eventDate]
-        );
-        await connection.execute(
-            'SELECT event_date FROM booking_calendar_days WHERE event_date = ? FOR UPDATE',
-            [event.eventDate]
-        );
-
-        const [bookings] = await connection.execute(
-            `SELECT TIME_FORMAT(start_time, '%H:%i') AS start_time, duration_hours
-             FROM booking_requests
-             WHERE event_date = ? AND status IN ('pending', 'approved')`,
-            [event.eventDate]
-        );
-        const bookingConflict = bookings.some((booking) => {
-            const start = Number(booking.start_time.slice(0, 2)) * 60 +
-                Number(booking.start_time.slice(3, 5));
-            return overlaps(event.startMinutes, event.endMinutes, start, start + Number(booking.duration_hours) * 60);
-        });
-        if (bookingConflict) {
+        await lockBookingDates(connection, [event.eventDate]);
+        if (await findBookingConflict(connection, event)) {
             throw eventError('EVENT_TIME_TAKEN', 'This time overlaps an existing booking request.', 409);
         }
-
-        const [scheduledEvents] = await connection.execute(
-            `SELECT DATE_FORMAT(starts_at, '%Y-%m-%d %H:%i') AS starts_at,
-                    DATE_FORMAT(ends_at, '%Y-%m-%d %H:%i') AS ends_at
-             FROM scheduled_events
-             WHERE starts_at < ? AND (ends_at IS NULL OR ends_at > ?)
-               AND status NOT IN ('cancelled', 'declined')`,
-            [event.endsAt, event.startsAt]
-        );
-        const scheduleConflict = scheduledEvents.some((scheduled) => {
-            const start = asMinutes(scheduled.starts_at);
-            const end = scheduled.ends_at
-                ? asMinutes(scheduled.ends_at)
-                : { date: start.date, minutes: 24 * 60 };
-            const startsBeforeEventEnds = start.date < event.eventDate ||
-                (start.date === event.eventDate && start.minutes < event.endMinutes);
-            const endsAfterEventStarts = end.date > event.eventDate ||
-                (end.date === event.eventDate && end.minutes > event.startMinutes);
-            return startsBeforeEventEnds && endsAfterEventStarts;
-        });
-        if (scheduleConflict) {
+        if (await findScheduledEventConflict(connection, event)) {
             throw eventError('EVENT_TIME_TAKEN', 'This time overlaps another scheduled event.', 409);
         }
 
@@ -157,9 +223,9 @@ async function createCommunityEvent(pool, event, employeeId) {
         );
         const [result] = await connection.execute(
             `INSERT INTO community_events
-                (scheduled_event_id, description, capacity, created_by)
-             VALUES (?, ?, ?, ?)`,
-            [scheduledResult.insertId, event.description, event.capacity, employeeId]
+                (scheduled_event_id, description, capacity, price_per_person, created_by)
+             VALUES (?, ?, ?, ?, ?)`,
+            [scheduledResult.insertId, event.description, event.capacity, event.pricePerPerson, employeeId]
         );
         await connection.commit();
         transactionStarted = false;
@@ -177,21 +243,24 @@ async function createCommunityEvent(pool, event, employeeId) {
 async function getCommunityEvents(pool) {
     const [events] = await pool.query(`
         SELECT community_events.id, community_events.description, community_events.capacity,
+               community_events.price_per_person,
                scheduled_events.title, scheduled_events.location,
                DATE_FORMAT(scheduled_events.starts_at, '%Y-%m-%d %H:%i') AS starts_at,
                DATE_FORMAT(scheduled_events.ends_at, '%Y-%m-%d %H:%i') AS ends_at,
                DATE_FORMAT(scheduled_events.starts_at, '%a, %b %e, %Y') AS date_display,
                DATE_FORMAT(scheduled_events.starts_at, '%l:%i %p') AS start_time_display,
                DATE_FORMAT(scheduled_events.ends_at, '%l:%i %p') AS end_time_display,
-               SUM(community_event_signups.status = 'confirmed') AS confirmed_count,
-               SUM(community_event_signups.status = 'waitlist') AS waitlist_count
+               SUM(CASE WHEN community_event_signups.status = 'confirmed'
+                        THEN community_event_signups.attendee_count ELSE 0 END) AS confirmed_count,
+               SUM(CASE WHEN community_event_signups.status = 'waitlist'
+                        THEN community_event_signups.attendee_count ELSE 0 END) AS waitlist_count
         FROM community_events
         JOIN scheduled_events ON scheduled_events.id = community_events.scheduled_event_id
         LEFT JOIN community_event_signups
             ON community_event_signups.community_event_id = community_events.id
-        WHERE scheduled_events.status = 'confirmed' AND scheduled_events.ends_at > ?
+        WHERE scheduled_events.status = 'confirmed' AND scheduled_events.starts_at > ?
         GROUP BY community_events.id, community_events.description, community_events.capacity,
-                 scheduled_events.title, scheduled_events.location, scheduled_events.starts_at,
+                 community_events.price_per_person, scheduled_events.title, scheduled_events.location, scheduled_events.starts_at,
                  scheduled_events.ends_at
         ORDER BY scheduled_events.starts_at
     `, [`${currentBusinessDateTime()}:00`]);
@@ -199,19 +268,28 @@ async function getCommunityEvents(pool) {
         ...event,
         confirmed_count: Number(event.confirmed_count || 0),
         waitlist_count: Number(event.waitlist_count || 0),
-        spots_remaining: Math.max(0, Number(event.capacity) - Number(event.confirmed_count || 0))
+        spots_remaining: Math.max(0, Number(event.capacity) - Number(event.confirmed_count || 0)),
+        entry_price_display: Number(event.price_per_person) === 0
+            ? 'Free'
+            : formatMoney(event.price_per_person)
     }));
 }
 
 async function getCommunityEventSignups(pool) {
     const [signups] = await pool.query(`
-        SELECT community_event_signups.community_event_id, community_event_signups.contact_name,
-               community_event_signups.contact_email, community_event_signups.status,
+        SELECT community_event_signups.id, community_event_signups.community_event_id,
+               community_event_signups.contact_name, community_event_signups.contact_email,
+               community_event_signups.attendee_count, community_event_signups.age_ranges_json,
+               community_event_signups.status,
                DATE_FORMAT(community_event_signups.created_at, '%b %e, %Y at %l:%i %p') AS signed_up_display
         FROM community_event_signups
-        ORDER BY community_event_signups.created_at
+        ORDER BY community_event_signups.created_at, community_event_signups.id
     `);
-    return signups;
+    return signups.map((signup) => {
+        signup.ageRanges = parseAgeRanges(signup.age_ranges_json);
+        signup.ageRangeDisplay = formatAgeRanges(signup.ageRanges);
+        return signup;
+    });
 }
 
 async function registerForCommunityEvent(pool, eventId, signup) {
@@ -225,13 +303,14 @@ async function registerForCommunityEvent(pool, eventId, signup) {
         transactionStarted = true;
         const [events] = await connection.execute(
             `SELECT community_events.id, community_events.description, community_events.capacity,
+                    community_events.price_per_person,
                     scheduled_events.title, scheduled_events.location,
                     DATE_FORMAT(scheduled_events.starts_at, '%Y-%m-%d %H:%i') AS starts_at,
                     DATE_FORMAT(scheduled_events.ends_at, '%Y-%m-%d %H:%i') AS ends_at
              FROM community_events
              JOIN scheduled_events ON scheduled_events.id = community_events.scheduled_event_id
              WHERE community_events.id = ? AND scheduled_events.status = 'confirmed'
-               AND scheduled_events.ends_at > ?
+               AND scheduled_events.starts_at > ?
              FOR UPDATE`,
             [eventId, `${currentBusinessDateTime()}:00`]
         );
@@ -239,35 +318,343 @@ async function registerForCommunityEvent(pool, eventId, signup) {
         if (!event) {
             throw eventError('EVENT_NOT_FOUND', 'That event is no longer open for sign-ups.', 404);
         }
+        if (signup.attendeeCount > Number(event.capacity)) {
+            throw eventError(
+                'PARTY_EXCEEDS_CAPACITY',
+                `Your party can include no more than ${event.capacity} attendees for this event.`,
+                400
+            );
+        }
         const [existing] = await connection.execute(
-            `SELECT id FROM community_event_signups
+            `SELECT id, status FROM community_event_signups
              WHERE community_event_id = ? AND contact_email = ?`,
             [eventId, signup.email]
         );
-        if (existing.length) {
+        if (existing.length && existing[0].status !== 'removed') {
             throw eventError('ALREADY_SIGNED_UP', 'This email address is already signed up for that event.', 409);
         }
         const [[counts]] = await connection.execute(
-            `SELECT COUNT(*) AS count FROM community_event_signups
+            `SELECT COALESCE(SUM(attendee_count), 0) AS count FROM community_event_signups
              WHERE community_event_id = ? AND status = 'confirmed'`,
             [eventId]
         );
-        const status = Number(counts.count) < Number(event.capacity) ? 'confirmed' : 'waitlist';
-        await connection.execute(
-            `INSERT INTO community_event_signups
-                (community_event_id, contact_name, contact_email, status)
-             VALUES (?, ?, ?, ?)`,
-            [eventId, signup.name, signup.email, status]
-        );
+        const status = Number(counts.count) + signup.attendeeCount <= Number(event.capacity)
+            ? 'confirmed'
+            : 'waitlist';
+        if (existing.length) {
+            await connection.execute(
+                `UPDATE community_event_signups
+                 SET contact_name = ?, attendee_count = ?, age_ranges_json = ?, status = ?
+                 WHERE id = ?`,
+                [signup.name, signup.attendeeCount, JSON.stringify(signup.ageRanges), status, existing[0].id]
+            );
+        } else {
+            await connection.execute(
+                `INSERT INTO community_event_signups
+                    (community_event_id, contact_name, contact_email, attendee_count, age_ranges_json, status)
+                 VALUES (?, ?, ?, ?, ?, ?)`,
+                [eventId, signup.name, signup.email, signup.attendeeCount, JSON.stringify(signup.ageRanges), status]
+            );
+        }
         await connection.commit();
         transactionStarted = false;
-        return { event, signup: { ...signup, status } };
+        const totalPrice = calculateTotalPrice(event.price_per_person, signup.attendeeCount);
+        return {
+            event,
+            signup: {
+                ...signup,
+                status,
+                ageRangeDisplay: formatAgeRanges(signup.ageRanges),
+                totalPrice,
+                totalPriceDisplay: formatMoney(totalPrice)
+            }
+        };
     } catch (error) {
         if (transactionStarted) {
             await connection.rollback();
         }
         if (error.code === 'ER_DUP_ENTRY') {
             throw eventError('ALREADY_SIGNED_UP', 'This email address is already signed up for that event.', 409);
+        }
+        throw error;
+    } finally {
+        connection.release();
+    }
+}
+
+function decorateSignup(signup, event) {
+    const attendeeCount = Number(signup.attendee_count);
+    const ageRanges = parseAgeRanges(signup.age_ranges_json);
+    const totalPrice = calculateTotalPrice(event.price_per_person, attendeeCount);
+    return {
+        ...signup,
+        name: signup.contact_name,
+        email: signup.contact_email,
+        attendeeCount,
+        ageRanges,
+        ageRangeDisplay: formatAgeRanges(ageRanges),
+        totalPrice,
+        totalPriceDisplay: formatMoney(totalPrice)
+    };
+}
+
+async function promoteWaitlist(connection, eventId, event) {
+    if (event.starts_at <= `${currentBusinessDateTime()}:00`) {
+        return [];
+    }
+    const [[confirmed]] = await connection.execute(
+        `SELECT COALESCE(SUM(attendee_count), 0) AS count
+         FROM community_event_signups
+         WHERE community_event_id = ? AND status = 'confirmed'`,
+        [eventId]
+    );
+    let availableSpots = Number(event.capacity) - Number(confirmed.count);
+    const [waitlist] = await connection.execute(
+        `SELECT id, contact_name, contact_email, attendee_count, age_ranges_json
+         FROM community_event_signups
+         WHERE community_event_id = ? AND status = 'waitlist'
+         ORDER BY created_at, id
+         FOR UPDATE`,
+        [eventId]
+    );
+    const promotedSignups = [];
+    for (const waitingSignup of waitlist) {
+        const attendeeCount = Number(waitingSignup.attendee_count);
+        if (attendeeCount > availableSpots) continue;
+        await connection.execute(
+            `UPDATE community_event_signups SET status = 'confirmed'
+             WHERE id = ? AND status = 'waitlist'`,
+            [waitingSignup.id]
+        );
+        promotedSignups.push(decorateSignup({
+            ...waitingSignup,
+            status: 'confirmed'
+        }, event));
+        availableSpots -= attendeeCount;
+    }
+    return promotedSignups;
+}
+
+async function getActiveSignups(connection, eventId, event) {
+    const [signups] = await connection.execute(
+        `SELECT id, contact_name, contact_email, attendee_count, age_ranges_json, status
+         FROM community_event_signups
+         WHERE community_event_id = ? AND status IN ('confirmed', 'waitlist')
+         ORDER BY created_at, id`,
+        [eventId]
+    );
+    return signups.map((signup) => decorateSignup(signup, event));
+}
+
+async function updateCommunityEvent(pool, eventId, event) {
+    if (!Number.isSafeInteger(eventId) || eventId < 1) {
+        throw eventError('INVALID_EVENT', 'Choose a valid community event.', 400);
+    }
+    const connection = await pool.getConnection();
+    let transactionStarted = false;
+    try {
+        await connection.beginTransaction();
+        transactionStarted = true;
+        const [events] = await connection.execute(
+            `SELECT community_events.id, community_events.description, community_events.capacity,
+                    community_events.price_per_person, scheduled_events.id AS scheduled_event_id,
+                    scheduled_events.status AS scheduled_status, scheduled_events.title,
+                    scheduled_events.location,
+                    DATE_FORMAT(scheduled_events.starts_at, '%Y-%m-%d %H:%i') AS starts_at,
+                    DATE_FORMAT(scheduled_events.ends_at, '%Y-%m-%d %H:%i') AS ends_at
+             FROM community_events
+             JOIN scheduled_events ON scheduled_events.id = community_events.scheduled_event_id
+             WHERE community_events.id = ?
+             FOR UPDATE`,
+            [eventId]
+        );
+        const current = events[0];
+        if (!current || current.scheduled_status !== 'confirmed') {
+            throw eventError('EVENT_NOT_FOUND', 'That active community event could not be found.', 404);
+        }
+
+        const currentStartDate = current.starts_at.slice(0, 10);
+        await lockBookingDates(connection, [currentStartDate, event.eventDate]);
+        if (await findBookingConflict(connection, event)) {
+            throw eventError('EVENT_TIME_TAKEN', 'This time overlaps an existing booking request.', 409);
+        }
+        if (await findScheduledEventConflict(connection, event, Number(current.scheduled_event_id))) {
+            throw eventError('EVENT_TIME_TAKEN', 'This time overlaps another scheduled event.', 409);
+        }
+
+        const [[confirmed]] = await connection.execute(
+            `SELECT COALESCE(SUM(attendee_count), 0) AS count
+             FROM community_event_signups
+             WHERE community_event_id = ? AND status = 'confirmed'`,
+            [eventId]
+        );
+        if (event.capacity < Number(confirmed.count)) {
+            throw eventError(
+                'CAPACITY_BELOW_ATTENDANCE',
+                `Capacity cannot be lower than the ${confirmed.count} attendees already confirmed.`,
+                409
+            );
+        }
+
+        const updated = {
+            ...current,
+            title: event.title,
+            description: event.description,
+            location: event.location,
+            starts_at: event.startsAt.slice(0, 16),
+            ends_at: event.endsAt.slice(0, 16),
+            capacity: event.capacity,
+            price_per_person: event.pricePerPerson
+        };
+        const changed = current.title !== updated.title ||
+            current.description !== updated.description ||
+            current.location !== updated.location ||
+            current.starts_at !== updated.starts_at ||
+            current.ends_at !== updated.ends_at ||
+            Number(current.capacity) !== updated.capacity ||
+            Math.round(Number(current.price_per_person) * 100) !== Math.round(updated.price_per_person * 100);
+
+        await connection.execute(
+            `UPDATE scheduled_events
+             SET title = ?, starts_at = ?, ends_at = ?, location = ?, notes = ?
+             WHERE id = ?`,
+            [event.title, event.startsAt, event.endsAt, event.location, event.description, current.scheduled_event_id]
+        );
+        await connection.execute(
+            `UPDATE community_events
+             SET description = ?, capacity = ?, price_per_person = ?
+             WHERE id = ?`,
+            [event.description, event.capacity, event.pricePerPerson, eventId]
+        );
+
+        const activeEvent = {
+            ...updated,
+            starts_at: updated.starts_at,
+            ends_at: updated.ends_at
+        };
+        const promotedSignups = changed
+            ? await promoteWaitlist(connection, eventId, activeEvent)
+            : [];
+        const signupsToNotify = changed
+            ? await getActiveSignups(connection, eventId, activeEvent)
+            : [];
+        await connection.commit();
+        transactionStarted = false;
+        return { event: activeEvent, signupsToNotify, promotedSignups };
+    } catch (error) {
+        if (transactionStarted) {
+            await connection.rollback();
+        }
+        throw error;
+    } finally {
+        connection.release();
+    }
+}
+
+async function deleteCommunityEvent(pool, eventId) {
+    if (!Number.isSafeInteger(eventId) || eventId < 1) {
+        throw eventError('INVALID_EVENT', 'Choose a valid community event.', 400);
+    }
+    const connection = await pool.getConnection();
+    let transactionStarted = false;
+    try {
+        await connection.beginTransaction();
+        transactionStarted = true;
+        const [events] = await connection.execute(
+            `SELECT community_events.id, community_events.description, community_events.capacity,
+                    community_events.price_per_person, scheduled_events.id AS scheduled_event_id,
+                    scheduled_events.status AS scheduled_status, scheduled_events.title,
+                    scheduled_events.location,
+                    DATE_FORMAT(scheduled_events.starts_at, '%Y-%m-%d %H:%i') AS starts_at,
+                    DATE_FORMAT(scheduled_events.ends_at, '%Y-%m-%d %H:%i') AS ends_at
+             FROM community_events
+             JOIN scheduled_events ON scheduled_events.id = community_events.scheduled_event_id
+             WHERE community_events.id = ?
+             FOR UPDATE`,
+            [eventId]
+        );
+        const event = events[0];
+        if (!event || event.scheduled_status === 'cancelled') {
+            throw eventError('EVENT_NOT_FOUND', 'That community event could not be found.', 404);
+        }
+        await lockBookingDates(connection, [event.starts_at.slice(0, 10)]);
+        const cancellationRecipients = event.ends_at > `${currentBusinessDateTime()}:00`
+            ? await getActiveSignups(connection, eventId, event)
+            : [];
+        await connection.execute(
+            'DELETE FROM community_event_signups WHERE community_event_id = ?',
+            [eventId]
+        );
+        await connection.execute('DELETE FROM community_events WHERE id = ?', [eventId]);
+        await connection.execute(
+            'DELETE FROM scheduled_events WHERE id = ?',
+            [event.scheduled_event_id]
+        );
+        await connection.commit();
+        transactionStarted = false;
+        return { event, cancellationRecipients };
+    } catch (error) {
+        if (transactionStarted) {
+            await connection.rollback();
+        }
+        throw error;
+    } finally {
+        connection.release();
+    }
+}
+
+async function removeCommunityEventSignup(pool, eventId, signupId) {
+    if (!Number.isSafeInteger(eventId) || eventId < 1 ||
+        !Number.isSafeInteger(signupId) || signupId < 1) {
+        throw eventError('INVALID_SIGNUP', 'Choose a valid event sign-up.', 400);
+    }
+
+    const connection = await pool.getConnection();
+    let transactionStarted = false;
+    try {
+        await connection.beginTransaction();
+        transactionStarted = true;
+        const [events] = await connection.execute(
+            `SELECT community_events.id, community_events.description, community_events.capacity,
+                    community_events.price_per_person, scheduled_events.title, scheduled_events.location,
+                    DATE_FORMAT(scheduled_events.starts_at, '%Y-%m-%d %H:%i') AS starts_at,
+                    DATE_FORMAT(scheduled_events.ends_at, '%Y-%m-%d %H:%i') AS ends_at
+             FROM community_events
+             JOIN scheduled_events ON scheduled_events.id = community_events.scheduled_event_id
+             WHERE community_events.id = ? AND scheduled_events.status <> 'cancelled'
+             FOR UPDATE`,
+            [eventId]
+        );
+        const event = events[0];
+        if (!event) {
+            throw eventError('EVENT_NOT_FOUND', 'That community event could not be found.', 404);
+        }
+
+        const [signups] = await connection.execute(
+            `SELECT id, contact_name, contact_email, attendee_count, age_ranges_json, status
+             FROM community_event_signups
+             WHERE id = ? AND community_event_id = ?
+             FOR UPDATE`,
+            [signupId, eventId]
+        );
+        const signup = signups[0];
+        if (!signup || signup.status === 'removed') {
+            throw eventError('SIGNUP_NOT_FOUND', 'That active attendee sign-up could not be found.', 404);
+        }
+        const removedSignup = decorateSignup(signup, event);
+        removedSignup.status = 'removed';
+        await connection.execute(
+            `UPDATE community_event_signups SET status = 'removed'
+             WHERE id = ? AND status <> 'removed'`,
+            [signupId]
+        );
+        const promotedSignups = await promoteWaitlist(connection, eventId, event);
+        await connection.commit();
+        transactionStarted = false;
+        return { event, signup: removedSignup, promotedSignups };
+    } catch (error) {
+        if (transactionStarted) {
+            await connection.rollback();
         }
         throw error;
     } finally {
@@ -294,11 +681,16 @@ function formatEmailDateTime(value) {
 
 module.exports = {
     currentBusinessDateTime,
+    calculateTotalPrice,
     createCommunityEvent,
+    deleteCommunityEvent,
     formatEmailDateTime,
+    formatMoney,
     getCommunityEventSignups,
     getCommunityEvents,
+    removeCommunityEventSignup,
     registerForCommunityEvent,
+    updateCommunityEvent,
     validateEvent,
     validateSignup
 };

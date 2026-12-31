@@ -99,6 +99,7 @@ async function initializeDatabase() {
             scheduled_event_id INT UNSIGNED NOT NULL UNIQUE,
             description TEXT NOT NULL,
             capacity SMALLINT UNSIGNED NOT NULL,
+            price_per_person DECIMAL(10,2) NOT NULL DEFAULT 0,
             created_by INT UNSIGNED NOT NULL,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             CONSTRAINT community_events_schedule
@@ -108,12 +109,22 @@ async function initializeDatabase() {
         ) ENGINE=InnoDB
     `);
 
+    const [communityEventColumns] = await pool.query('SHOW COLUMNS FROM community_events');
+    const communityEventColumnNames = new Set(communityEventColumns.map((column) => column.Field));
+    if (!communityEventColumnNames.has('price_per_person')) {
+        await pool.query(
+            'ALTER TABLE community_events ADD COLUMN price_per_person DECIMAL(10,2) NOT NULL DEFAULT 0'
+        );
+    }
+
     await pool.query(`
         CREATE TABLE IF NOT EXISTS community_event_signups (
             id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
             community_event_id INT UNSIGNED NOT NULL,
             contact_name VARCHAR(160) NOT NULL,
             contact_email VARCHAR(254) NOT NULL,
+            attendee_count SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+            age_ranges_json TEXT NULL,
             status VARCHAR(16) NOT NULL,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE KEY community_event_signup_email (community_event_id, contact_email),
@@ -122,6 +133,18 @@ async function initializeDatabase() {
                 FOREIGN KEY (community_event_id) REFERENCES community_events(id)
         ) ENGINE=InnoDB
     `);
+
+    const [communitySignupColumns] = await pool.query('SHOW COLUMNS FROM community_event_signups');
+    const communitySignupColumnNames = new Set(communitySignupColumns.map((column) => column.Field));
+    const communitySignupMigrations = [
+        ['attendee_count', 'SMALLINT UNSIGNED NOT NULL DEFAULT 1'],
+        ['age_ranges_json', 'TEXT NULL']
+    ];
+    for (const [columnName, columnDefinition] of communitySignupMigrations) {
+        if (!communitySignupColumnNames.has(columnName)) {
+            await pool.query(`ALTER TABLE community_event_signups ADD COLUMN ${columnName} ${columnDefinition}`);
+        }
+    }
 
     await pool.query(`
         CREATE TABLE IF NOT EXISTS booking_calendar_days (

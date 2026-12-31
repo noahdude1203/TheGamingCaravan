@@ -162,7 +162,7 @@ function escapeHtml(value) {
     })[character]);
 }
 
-async function sendCommunitySignupEmail(event, signup) {
+async function sendCommunitySignupEmail(event, signup, notification = signup.status) {
     const host = process.env.SMTP_HOST;
     const from = process.env.SMTP_FROM;
     if (!host || !from) {
@@ -183,34 +183,76 @@ async function sendCommunitySignupEmail(event, signup) {
         secure: port === 465,
         ...(user ? { auth: { user, pass } } : {})
     });
-    const signupLabel = signup.status === 'confirmed' ? 'confirmed' : 'on the waitlist';
+    const messages = {
+        confirmed: {
+            subject: 'Your Community Event spot is confirmed',
+            text: 'Your sign-up is confirmed.'
+        },
+        waitlist: {
+            subject: 'You are on the Community Event waitlist',
+            text: 'Your sign-up is on the waitlist. We will email you if a spot opens up.'
+        },
+        promoted: {
+            subject: 'A spot opened up for your Community Event',
+            text: 'Good news! A spot opened up, and your sign-up is now confirmed.'
+        },
+        updated: {
+            subject: 'Your Community Event details have changed',
+            text: 'An employee updated the event details. Please review the information below.'
+        },
+        cancelled: {
+            subject: 'Your Community Event was cancelled',
+            text: 'An employee cancelled this event. We are sorry for the change.'
+        },
+        removed: {
+            subject: 'Your Community Event sign-up was removed',
+            text: 'An employee removed your sign-up from this event.'
+        }
+    };
+    const emailMessage = messages[notification];
+    if (!emailMessage) {
+        throw new Error(`Unsupported community event email notification: ${notification}`);
+    }
     const startsAt = communityEventService.formatEmailDateTime(event.starts_at);
     const endsAt = communityEventService.formatEmailDateTime(event.ends_at);
     const description = event.description
         ? `<p>${escapeHtml(event.description).replace(/\r?\n/g, '<br>')}</p>`
         : '';
     const location = event.location ? `<p><strong>Location:</strong> ${escapeHtml(event.location)}</p>` : '';
-    const closingText = signup.status === 'confirmed'
-        ? 'We look forward to seeing you!'
-        : "We'll contact you if a spot becomes available.";
+    const perPersonPrice = communityEventService.formatMoney(event.price_per_person);
+    const totalPrice = signup.totalPriceDisplay || communityEventService.formatMoney(
+        Number(event.price_per_person) * Number(signup.attendeeCount)
+    );
+    const attendanceDetails = [
+        `Party size: ${signup.attendeeCount}`,
+        signup.ageRangeDisplay ? `Age ranges: ${signup.ageRangeDisplay}` : '',
+        `Admission: ${perPersonPrice} per person`,
+        `Group total: ${totalPrice}`
+    ].filter(Boolean);
+    const attendanceHtml = attendanceDetails
+        .map((line) => `<p>${escapeHtml(line)}</p>`)
+        .join('');
 
     await transporter.sendMail({
         from,
         to: signup.email,
-        subject: `Your Community Event signup is ${signupLabel}`,
+        subject: emailMessage.subject,
         text: [
             `Hi ${signup.name},`,
-            `Your signup for ${event.title} is ${signupLabel}.`,
+            `This message is about your sign-up for ${event.title}.`,
+            emailMessage.text,
             `When: ${startsAt} to ${endsAt}`,
             event.location ? `Location: ${event.location}` : '',
-            event.description || '',
-            closingText
+            ...attendanceDetails,
+            event.description || ''
         ].filter(Boolean).join('\n\n'),
         html: `<p>Hi ${escapeHtml(signup.name)},</p>
-            <p>Your signup for <strong>${escapeHtml(event.title)}</strong> is ${signupLabel}.</p>
+            <p>This message is about your sign-up for <strong>${escapeHtml(event.title)}</strong>.</p>
+            <p>${emailMessage.text}</p>
             <p><strong>When:</strong> ${startsAt} to ${endsAt}</p>
+            ${attendanceHtml}
             ${location}${description}
-            <p>${closingText}</p>`
+            <p>Payment is not collected through the website.</p>`
     });
 }
 
@@ -492,6 +534,12 @@ app.post('/community-events/:id/signup', communitySignupLimiter, verifyCsrfToken
         await renderCommunityEvents(req, res, emailDeliveryFailed ? 502 : 201, {
             signupStatus: result.signup.status,
             registeredEventTitle: result.event.title,
+            registration: {
+                attendeeCount: result.signup.attendeeCount,
+                ageRangeDisplay: result.signup.ageRangeDisplay,
+                entryPriceDisplay: communityEventService.formatMoney(result.event.price_per_person),
+                totalPriceDisplay: result.signup.totalPriceDisplay
+            },
             emailDeliveryFailed
         });
     } catch (error) {
@@ -721,7 +769,7 @@ app.post('/employee/community-events', requireEmployee, verifyCsrfToken, async f
             event,
             Number(req.session.employee.id)
         );
-        res.redirect('/employee/events?communityCreated=1#community-events');
+        res.redirect('/employee/events?communityCreated=1#create-community-event');
     } catch (error) {
         if (error.statusCode) {
             res.status(error.statusCode).render('employee/error', {
@@ -1024,18 +1072,23 @@ app.get('/employee/events', requireEmployee, async function (req, res, next) {
         `);
         const [communityEvents] = await pool.query(`
             SELECT community_events.id, community_events.capacity, community_events.description,
-                   scheduled_events.title, scheduled_events.location,
+                   community_events.price_per_person,
+                   scheduled_events.title, scheduled_events.location, scheduled_events.status AS schedule_status,
+                   DATE_FORMAT(scheduled_events.starts_at, '%Y-%m-%dT%H:%i') AS starts_at_input,
+                   DATE_FORMAT(scheduled_events.ends_at, '%Y-%m-%dT%H:%i') AS ends_at_input,
                    DATE_FORMAT(scheduled_events.starts_at, '%a, %b %e, %Y at %l:%i %p') AS starts_at_display,
                    DATE_FORMAT(scheduled_events.ends_at, '%a, %b %e, %Y at %l:%i %p') AS ends_at_display,
-                   SUM(community_event_signups.status = 'confirmed') AS confirmed_count,
-                   SUM(community_event_signups.status = 'waitlist') AS waitlist_count
+                   SUM(CASE WHEN community_event_signups.status = 'confirmed'
+                            THEN community_event_signups.attendee_count ELSE 0 END) AS confirmed_count,
+                   SUM(CASE WHEN community_event_signups.status = 'waitlist'
+                            THEN community_event_signups.attendee_count ELSE 0 END) AS waitlist_count
             FROM community_events
             JOIN scheduled_events ON scheduled_events.id = community_events.scheduled_event_id
             LEFT JOIN community_event_signups
                 ON community_event_signups.community_event_id = community_events.id
             WHERE scheduled_events.status <> 'cancelled'
             GROUP BY community_events.id, community_events.capacity, community_events.description,
-                     scheduled_events.title, scheduled_events.location, scheduled_events.starts_at,
+                     community_events.price_per_person, scheduled_events.title, scheduled_events.location, scheduled_events.starts_at,
                      scheduled_events.ends_at
             ORDER BY scheduled_events.starts_at
         `);
@@ -1049,7 +1102,20 @@ app.get('/employee/events', requireEmployee, async function (req, res, next) {
         communityEvents.forEach((event) => {
             event.confirmed_count = Number(event.confirmed_count || 0);
             event.waitlist_count = Number(event.waitlist_count || 0);
-            event.signups = signupsByEvent.get(Number(event.id)) || [];
+            event.entry_price_display = Number(event.price_per_person) === 0
+                ? 'Free'
+                : communityEventService.formatMoney(event.price_per_person);
+            event.canEdit = event.schedule_status === 'confirmed' &&
+                event.starts_at_input.replace('T', ' ') > communityEventService.currentBusinessDateTime();
+            event.signups = (signupsByEvent.get(Number(event.id)) || []).map((signup) => ({
+                ...signup,
+                totalPriceDisplay: communityEventService.formatMoney(
+                    communityEventService.calculateTotalPrice(
+                        event.price_per_person,
+                        signup.attendee_count
+                    )
+                )
+            }));
         });
         const now = Date.now();
         const upcomingEvents = [];
@@ -1078,14 +1144,123 @@ app.get('/employee/events', requireEmployee, async function (req, res, next) {
             communityEvents,
             notice: req.query.communityCreated === '1'
                 ? 'Community event published.'
-                : req.query.updated === '1'
-                    ? 'Event details updated.'
-                    : null
+                : req.query.communityUpdated === '1'
+                    ? 'Community event updated.'
+                    : req.query.communityDeleted === '1'
+                        ? 'Community event and its sign-ups were permanently deleted.'
+                        : req.query.attendeesUpdated === '1'
+                            ? 'Attendee sign-up removed and available seats reassigned.'
+                            : req.query.updated === '1'
+                                ? 'Event details updated.'
+                                : null,
+            communityEmailFailures: Number.isInteger(Number(req.query.emailFailures))
+                ? Math.max(0, Number(req.query.emailFailures))
+                : 0
         });
     } catch (error) {
         next(error);
     }
 });
+
+app.post('/employee/community-events/:id/update', requireEmployee, verifyCsrfToken, async function (req, res, next) {
+    const { event, error: validationError } = communityEventService.validateEvent(req.body);
+    if (validationError) {
+        res.status(400).render('employee/error', {
+            pageTitle: 'Community event could not be updated',
+            message: validationError
+        });
+        return;
+    }
+
+    try {
+        const result = await communityEventService.updateCommunityEvent(
+            pool,
+            Number(req.params.id),
+            event
+        );
+        const promotedIds = new Set(result.promotedSignups.map((signup) => Number(signup.id)));
+        const outcomes = await Promise.allSettled(result.signupsToNotify.map((signup) =>
+            sendCommunitySignupEmail(
+                result.event,
+                signup,
+                promotedIds.has(Number(signup.id)) ? 'promoted' : 'updated'
+            )));
+        const failures = outcomes.filter((outcome) => outcome.status === 'rejected');
+        failures.forEach((outcome) => {
+            console.error('Community event update notification failed:', outcome.reason);
+        });
+        res.redirect(`/employee/events?communityUpdated=1&emailFailures=${failures.length}#community-events`);
+    } catch (error) {
+        if (error.statusCode) {
+            res.status(error.statusCode).render('employee/error', {
+                pageTitle: 'Community event could not be updated',
+                message: error.message
+            });
+            return;
+        }
+        next(error);
+    }
+});
+
+app.post('/employee/community-events/:id/delete', requireEmployee, verifyCsrfToken, async function (req, res, next) {
+    try {
+        const result = await communityEventService.deleteCommunityEvent(
+            pool,
+            Number(req.params.id)
+        );
+        const outcomes = await Promise.allSettled(result.cancellationRecipients.map((signup) =>
+            sendCommunitySignupEmail(result.event, signup, 'cancelled')));
+        const failures = outcomes.filter((outcome) => outcome.status === 'rejected');
+        failures.forEach((outcome) => {
+            console.error('Community event cancellation notification failed:', outcome.reason);
+        });
+        res.redirect(`/employee/events?communityDeleted=1&emailFailures=${failures.length}#community-events`);
+    } catch (error) {
+        if (error.statusCode) {
+            res.status(error.statusCode).render('employee/error', {
+                pageTitle: 'Community event could not be deleted',
+                message: error.message
+            });
+            return;
+        }
+        next(error);
+    }
+});
+
+app.post(
+    '/employee/community-events/:eventId/signups/:signupId/remove',
+    requireEmployee,
+    verifyCsrfToken,
+    async function (req, res, next) {
+        try {
+            const result = await communityEventService.removeCommunityEventSignup(
+                pool,
+                Number(req.params.eventId),
+                Number(req.params.signupId)
+            );
+            const notifications = [
+                sendCommunitySignupEmail(result.event, result.signup, 'removed'),
+                ...result.promotedSignups.map((signup) =>
+                    sendCommunitySignupEmail(result.event, signup, 'promoted'))
+            ];
+            const outcomes = await Promise.allSettled(notifications);
+            const failures = outcomes.filter((outcome) => outcome.status === 'rejected');
+            failures.forEach((outcome) => {
+                console.error('Community event attendee notification failed:', outcome.reason);
+            });
+            res.redirect(`/employee/events?attendeesUpdated=1&emailFailures=${failures.length}#community-events`);
+        } catch (error) {
+            if (error.statusCode) {
+                res.status(error.statusCode).render('employee/error', {
+                    pageTitle: 'Attendee sign-up could not be removed',
+                    message: error.message
+                });
+                return;
+            }
+            next(error);
+        }
+    }
+);
 
 app.post('/employee/events/:id/update', requireEmployee, verifyCsrfToken, async function (req, res, next) {
     const eventId = Number(req.params.id);

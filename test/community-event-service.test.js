@@ -2,13 +2,22 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const communityEventService = require('../community-event-service');
 
+function futureEventTimes(daysAhead = 14) {
+    const date = new Date(Date.now() + daysAhead * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    return {
+        starts_at: `${date}T18:00`,
+        ends_at: `${date}T20:00`
+    };
+}
+
 const validEvent = {
     title: 'Open game night',
     description: 'Bring a game you love.',
     location: 'Community hall',
     starts_at: '2027-02-15T18:00',
     ends_at: '2027-02-15T20:00',
-    capacity: '12'
+    capacity: '12',
+    price_per_person: '15.50'
 };
 
 test('community event validation accepts a future time and midnight end', () => {
@@ -41,6 +50,10 @@ test('community event validation rejects past, reversed, and oversized events', 
         ...validEvent,
         capacity: '1001'
     }, now).error);
+    assert.ok(communityEventService.validateEvent({
+        ...validEvent,
+        price_per_person: '10.999'
+    }, now).error);
 });
 
 test('community event creation uses the shared calendar lock and scheduled-events table', async () => {
@@ -70,8 +83,8 @@ test('community event creation uses the shared calendar lock and scheduled-event
         values[2] === '2027-02-15 20:00:00'));
 });
 
-test('sign-ups are confirmed up to capacity and then added to the waitlist', async () => {
-    async function signUpWithConfirmedCount(count) {
+test('sign-ups count every attendee toward capacity and put full parties on the waitlist', async () => {
+    async function signUpWithConfirmedCount(count, attendeeCount) {
         let insertedStatus;
         const connection = {
             async beginTransaction() {},
@@ -83,17 +96,18 @@ test('sign-ups are confirmed up to capacity and then added to the waitlist', asy
                     return [[{
                         id: 3,
                         description: 'Game night',
-                        capacity: 1,
+                        capacity: 3,
                         title: 'Open game night',
                         location: 'Community hall',
+                        price_per_person: '15.50',
                         starts_at: '2027-02-15 18:00',
                         ends_at: '2027-02-15 20:00'
                     }], []];
                 }
-                if (sql.includes('SELECT id FROM community_event_signups')) return [[], []];
-                if (sql.includes('COUNT(*)')) return [[{ count }], []];
+                if (sql.includes('SELECT id, status FROM community_event_signups')) return [[], []];
+                if (sql.includes('COALESCE(SUM(attendee_count)')) return [[{ count }], []];
                 if (sql.includes('INSERT INTO community_event_signups')) {
-                    insertedStatus = values[3];
+                    insertedStatus = values[5];
                     return [{ insertId: 10 }, []];
                 }
                 throw new Error(`Unexpected query: ${sql}`);
@@ -102,25 +116,276 @@ test('sign-ups are confirmed up to capacity and then added to the waitlist', asy
         const pool = { async getConnection() { return connection; } };
         const result = await communityEventService.registerForCommunityEvent(pool, 3, {
             name: 'Casey Player',
-            email: 'casey@example.com'
+            email: 'casey@example.com',
+            attendeeCount,
+            ageRanges: { under_13: 0, '13_to_17': 0, '18_plus': attendeeCount }
         });
         assert.equal(result.signup.status, insertedStatus);
+        assert.equal(result.signup.totalPriceDisplay, `$${(15.5 * attendeeCount).toFixed(2)}`);
         return insertedStatus;
     }
 
-    assert.equal(await signUpWithConfirmedCount(0), 'confirmed');
-    assert.equal(await signUpWithConfirmedCount(1), 'waitlist');
+    assert.equal(await signUpWithConfirmedCount(1, 2), 'confirmed');
+    assert.equal(await signUpWithConfirmedCount(2, 2), 'waitlist');
+});
+
+test('removing a party promotes whole waitlist parties that fit and skips larger groups', async () => {
+    const promotedIds = [];
+    const { starts_at, ends_at } = futureEventTimes(30);
+    const connection = {
+        async beginTransaction() {},
+        async commit() {},
+        async rollback() {},
+        release() {},
+        async execute(sql, values) {
+            if (sql.includes('FROM community_events')) {
+                return [[{
+                    id: 3,
+                    description: 'Game night',
+                    capacity: 5,
+                    price_per_person: '15.50',
+                    title: 'Open game night',
+                    location: 'Community hall',
+                    starts_at: starts_at.replace('T', ' '),
+                    ends_at: ends_at.replace('T', ' ')
+                }], []];
+            }
+            if (sql.includes('WHERE id = ? AND community_event_id = ?')) {
+                return [[{
+                    id: 20,
+                    contact_name: 'Leaving Player',
+                    contact_email: 'leaving@example.com',
+                    attendee_count: 2,
+                    age_ranges_json: '{"under_13":0,"13_to_17":0,"18_plus":2}',
+                    status: 'confirmed'
+                }], []];
+            }
+            if (sql.includes("SET status = 'removed'")) return [{ affectedRows: 1 }, []];
+            if (sql.includes('COALESCE(SUM(attendee_count)')) return [[{ count: 2 }], []];
+            if (sql.includes("status = 'waitlist'") && sql.includes('ORDER BY created_at')) {
+                return [[
+                    { id: 21, contact_name: 'Large Party', contact_email: 'large@example.com', attendee_count: 4, age_ranges_json: '{}' },
+                    { id: 22, contact_name: 'Single Player', contact_email: 'single@example.com', attendee_count: 1, age_ranges_json: '{}' },
+                    { id: 23, contact_name: 'Pair', contact_email: 'pair@example.com', attendee_count: 2, age_ranges_json: '{}' }
+                ], []];
+            }
+            if (sql.includes("SET status = 'confirmed'")) {
+                promotedIds.push(values[0]);
+                return [{ affectedRows: 1 }, []];
+            }
+            throw new Error(`Unexpected query: ${sql}`);
+        }
+    };
+    const pool = { async getConnection() { return connection; } };
+
+    const result = await communityEventService.removeCommunityEventSignup(pool, 3, 20);
+    assert.deepEqual(promotedIds, [22, 23]);
+    assert.deepEqual(result.promotedSignups.map((signup) => signup.attendeeCount), [1, 2]);
+    assert.equal(result.signup.status, 'removed');
+    assert.equal(result.signup.totalPriceDisplay, '$31.00');
+});
+
+test('editing an event locks old and new booking dates and notifies waitlist promotions', async () => {
+    const { starts_at, ends_at } = futureEventTimes();
+    const startsAt = starts_at;
+    const endsAt = ends_at;
+    const priorDate = new Date(`${startsAt.slice(0, 10)}T00:00:00Z`);
+    priorDate.setUTCDate(priorDate.getUTCDate() - 1);
+    const oldStartsAt = `${priorDate.toISOString().slice(0, 10)} 18:00`;
+    const called = [];
+    const connection = {
+        async beginTransaction() {},
+        async commit() {},
+        async rollback() {},
+        release() {},
+        async execute(sql, values) {
+            called.push({ sql, values });
+            if (sql.includes('FROM community_events')) {
+                return [[{
+                    id: 3,
+                    description: 'Old details',
+                    capacity: 3,
+                    price_per_person: '10.00',
+                    scheduled_event_id: 90,
+                    scheduled_status: 'confirmed',
+                    title: 'Old title',
+                    location: 'Old room',
+                    starts_at: oldStartsAt.slice(0, 16),
+                    ends_at: `${oldStartsAt.slice(0, 10)} 20:00`
+                }], []];
+            }
+            if (sql.includes('FROM booking_requests') || sql.includes('FROM scheduled_events')) return [[], []];
+            if (sql.includes('COALESCE(SUM(attendee_count)')) return [[{ count: 1 }], []];
+            if (sql.includes("status = 'waitlist'") && sql.includes('ORDER BY created_at')) {
+                return [[{
+                    id: 22,
+                    contact_name: 'Waiting Pair',
+                    contact_email: 'pair@example.com',
+                    attendee_count: 2,
+                    age_ranges_json: '{"under_13":0,"13_to_17":1,"18_plus":1}'
+                }], []];
+            }
+            if (sql.includes("SET status = 'confirmed'")) return [{ affectedRows: 1 }, []];
+            if (sql.includes("status IN ('confirmed', 'waitlist')")) {
+                return [[
+                    {
+                        id: 21,
+                        contact_name: 'Current Player',
+                        contact_email: 'current@example.com',
+                        attendee_count: 1,
+                        age_ranges_json: '{"under_13":0,"13_to_17":0,"18_plus":1}',
+                        status: 'confirmed'
+                    },
+                    {
+                        id: 22,
+                        contact_name: 'Waiting Pair',
+                        contact_email: 'pair@example.com',
+                        attendee_count: 2,
+                        age_ranges_json: '{"under_13":0,"13_to_17":1,"18_plus":1}',
+                        status: 'confirmed'
+                    }
+                ], []];
+            }
+            return [[], []];
+        }
+    };
+    const pool = { async getConnection() { return connection; } };
+    const validation = communityEventService.validateEvent({
+        ...validEvent,
+        starts_at: startsAt,
+        ends_at: endsAt,
+        capacity: '4',
+        title: 'Updated game night',
+        description: 'Updated details',
+        price_per_person: '15.50'
+    });
+
+    assert.equal(validation.error, undefined);
+    const result = await communityEventService.updateCommunityEvent(pool, 3, validation.event);
+    const lockedDates = called
+        .filter(({ sql }) => sql.includes('INSERT IGNORE INTO booking_calendar_days'))
+        .map(({ values }) => values[0]);
+    assert.deepEqual(lockedDates, [oldStartsAt.slice(0, 10), startsAt.slice(0, 10)].sort());
+    assert.equal(result.event.title, 'Updated game night');
+    assert.deepEqual(result.promotedSignups.map((signup) => signup.email), ['pair@example.com']);
+    assert.equal(result.signupsToNotify.length, 2);
+    assert.ok(called.some(({ sql }) => sql.includes('UPDATE scheduled_events')));
+});
+
+test('event edits cannot reduce capacity below confirmed attendance', async () => {
+    const { starts_at, ends_at } = futureEventTimes(45);
+    const connection = {
+        async beginTransaction() {},
+        async commit() {},
+        async rollback() {},
+        release() {},
+        async execute(sql) {
+            if (sql.includes('FROM community_events')) {
+                return [[{
+                    id: 3,
+                    description: 'Game night',
+                    capacity: 4,
+                    price_per_person: '15.50',
+                    scheduled_event_id: 90,
+                    scheduled_status: 'confirmed',
+                    title: 'Open game night',
+                    location: 'Community hall',
+                    starts_at: starts_at.replace('T', ' '),
+                    ends_at: ends_at.replace('T', ' ')
+                }], []];
+            }
+            if (sql.includes('COALESCE(SUM(attendee_count)')) return [[{ count: 3 }], []];
+            return [[], []];
+        }
+    };
+    const pool = { async getConnection() { return connection; } };
+    const validation = communityEventService.validateEvent({
+        ...validEvent,
+        starts_at,
+        ends_at,
+        capacity: '2'
+    });
+
+    await assert.rejects(
+        communityEventService.updateCommunityEvent(pool, 3, validation.event),
+        { code: 'CAPACITY_BELOW_ATTENDANCE' }
+    );
+});
+
+test('permanent deletion removes sign-ups before the event and schedule while returning cancellation contacts', async () => {
+    const statements = [];
+    const connection = {
+        async beginTransaction() {},
+        async commit() {},
+        async rollback() {},
+        release() {},
+        async execute(sql) {
+            statements.push(sql);
+            if (sql.includes('FROM community_events')) {
+                return [[{
+                    id: 3,
+                    description: 'Game night',
+                    capacity: 5,
+                    price_per_person: '15.50',
+                    scheduled_event_id: 90,
+                    scheduled_status: 'confirmed',
+                    title: 'Open game night',
+                    location: 'Community hall',
+                    starts_at: '2030-02-15 18:00',
+                    ends_at: '2030-02-15 20:00'
+                }], []];
+            }
+            if (sql.includes("status IN ('confirmed', 'waitlist')")) {
+                return [[{
+                    id: 12,
+                    contact_name: 'Community Player',
+                    contact_email: 'player@example.com',
+                    attendee_count: 2,
+                    age_ranges_json: '{"under_13":0,"13_to_17":0,"18_plus":2}',
+                    status: 'waitlist'
+                }], []];
+            }
+            return [[], []];
+        }
+    };
+    const pool = { async getConnection() { return connection; } };
+
+    const result = await communityEventService.deleteCommunityEvent(pool, 3);
+    const signupDeleteIndex = statements.findIndex((sql) => sql.includes('DELETE FROM community_event_signups'));
+    const eventDeleteIndex = statements.findIndex((sql) => sql.includes('DELETE FROM community_events'));
+    const scheduleDeleteIndex = statements.findIndex((sql) => sql.includes('DELETE FROM scheduled_events'));
+    assert.ok(signupDeleteIndex < eventDeleteIndex && eventDeleteIndex < scheduleDeleteIndex);
+    assert.equal(result.cancellationRecipients[0].email, 'player@example.com');
+    assert.equal(result.cancellationRecipients[0].attendeeCount, 2);
 });
 
 test('signup validation requires a name and valid email', () => {
     assert.deepEqual(communityEventService.validateSignup({
         contact_name: ' Casey Player ',
-        contact_email: 'CASEY@example.com '
+        contact_email: 'CASEY@example.com ',
+        age_under_13: '1',
+        age_13_to_17: '2',
+        age_18_plus: '0'
     }), {
-        signup: { name: 'Casey Player', email: 'casey@example.com' }
+        signup: {
+            name: 'Casey Player',
+            email: 'casey@example.com',
+            attendeeCount: 3,
+            ageRanges: { under_13: 1, '13_to_17': 2, '18_plus': 0 }
+        }
     });
     assert.ok(communityEventService.validateSignup({
         contact_name: 'Casey Player',
-        contact_email: 'not-an-email'
+        contact_email: 'not-an-email',
+        age_under_13: '0',
+        age_13_to_17: '1',
+        age_18_plus: '0'
+    }).error);
+    assert.ok(communityEventService.validateSignup({
+        contact_name: 'Casey Player',
+        contact_email: 'casey@example.com',
+        age_under_13: '0',
+        age_13_to_17: '0',
+        age_18_plus: '0'
     }).error);
 });
