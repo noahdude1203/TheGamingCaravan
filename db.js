@@ -123,8 +123,10 @@ async function initializeDatabase() {
             community_event_id INT UNSIGNED NOT NULL,
             contact_name VARCHAR(160) NOT NULL,
             contact_email VARCHAR(254) NOT NULL,
+            contact_phone VARCHAR(32) NULL,
             attendee_count SMALLINT UNSIGNED NOT NULL DEFAULT 1,
             age_ranges_json TEXT NULL,
+            attendees_json TEXT NULL,
             status VARCHAR(16) NOT NULL,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE KEY community_event_signup_email (community_event_id, contact_email),
@@ -138,7 +140,9 @@ async function initializeDatabase() {
     const communitySignupColumnNames = new Set(communitySignupColumns.map((column) => column.Field));
     const communitySignupMigrations = [
         ['attendee_count', 'SMALLINT UNSIGNED NOT NULL DEFAULT 1'],
-        ['age_ranges_json', 'TEXT NULL']
+        ['age_ranges_json', 'TEXT NULL'],
+        ['attendees_json', 'TEXT NULL'],
+        ['contact_phone', 'VARCHAR(32) NULL']
     ];
     for (const [columnName, columnDefinition] of communitySignupMigrations) {
         if (!communitySignupColumnNames.has(columnName)) {

@@ -18,7 +18,7 @@ Anyone can submit a booking request at `/book`. Requests are not confirmed until
 
 Employees can publish, edit, and permanently delete capacity-limited public events from **Employee portal → Scheduled events → Community events**, including a per-person admission price (use `$0` for a free event). Event edits check booking-calendar conflicts, cannot reduce capacity below confirmed attendance, and email current attendees and waitlisted contacts with updated details. Deleting an event permanently removes its sign-ups and schedule entry, freeing its booking-calendar time; active contacts receive a cancellation email.
 
-Public event times are reserved on the same booking calendar. Visitors can sign up at `/community-events` for themselves and a party; they enter the number of people in each broad age band, and capacity is counted per person. The page previews party size and total admission before submission. Each email address can have one active sign-up per event.
+Public event times are reserved on the same booking calendar. Visitors can sign up at `/community-events` for themselves and a party; each attendee is entered by name and broad age range, with controls to add or remove people. A contact email is required and a phone number is optional. The page previews party size and total admission before submission. Each email address can have one active sign-up per event.
 
 When an event fills, new parties are waitlisted. If an employee removes a sign-up, the app promotes whole waitlisted parties in order when they fit the newly available capacity, then emails each promoted party. Employees can remove attendees from the sign-up roster; the removed contact receives an email, and any notification delivery failures are reported in the portal.
 

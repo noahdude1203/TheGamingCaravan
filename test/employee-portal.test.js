@@ -42,6 +42,9 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS board_games')), /recommended_players/);
     assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_events')), /price_per_person/);
     assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_event_signups')), /age_ranges_json/);
+    assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_event_signups')), /attendees_json/);
+    assert.ok(schemaStatements.includes('ALTER TABLE community_event_signups ADD COLUMN attendees_json TEXT NULL'));
+    assert.ok(schemaStatements.includes('ALTER TABLE community_event_signups ADD COLUMN contact_phone VARCHAR(32) NULL'));
 
     database.pool.execute = async (sql, values) => {
         if (sql.includes('SELECT session_data')) {
@@ -95,8 +98,10 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
                 community_event_id: 3,
                 contact_name: 'Community Player',
                 contact_email: 'player@example.com',
+                contact_phone: '+1 (206) 555-0100',
                 attendee_count: 1,
                 age_ranges_json: '{"under_13":0,"13_to_17":0,"18_plus":1}',
+                attendees_json: '[{"name":"Community Player","ageRange":"18_plus"}]',
                 status: 'confirmed',
                 signed_up_display: 'Feb 1, 2027 at 3:00 PM'
             }], []];
@@ -183,7 +188,29 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     assert.match(communityEventsHtml, /Waitlist open/);
     assert.match(communityEventsHtml, /\$15\.50 per person/);
     assert.match(communityEventsHtml, /name="contact_email"/);
-    assert.match(communityEventsHtml, /name="age_18_plus"/);
+    assert.match(communityEventsHtml, /name="contact_phone"/);
+    assert.match(communityEventsHtml, /Phone number <span>\(optional\)<\/span>/);
+    assert.match(communityEventsHtml, /name="attendee_name"/);
+    assert.match(communityEventsHtml, /name="attendee_age_range"/);
+    assert.match(communityEventsHtml, /Add person/);
+    assert.match(communityEventsHtml, /Remove person/);
+    const communityCsrfToken = communityEventsHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
+    const incompleteCommunitySignup = await fetch(`${origin}/community-events/3/signup`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: communityEventsPage.headers.get('set-cookie').split(';')[0]
+        },
+        body: new URLSearchParams([
+            ['_csrf', communityCsrfToken],
+            ['contact_email', 'player@example.com'],
+            ['attendee_name', 'First Player'],
+            ['attendee_name', 'Second Player'],
+            ['attendee_age_range', '18_plus']
+        ])
+    });
+    assert.equal(incompleteCommunitySignup.status, 400);
+    assert.match(await incompleteCommunitySignup.text(), /provide a name and age range for each person/);
     const bookingCsrfToken = publicBookingHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
     const availability = await fetch(`${origin}/booking/availability?month=2027-01&duration=3`);
     assert.equal(availability.status, 200);
@@ -260,6 +287,7 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     assert.match(eventsHtml, /Community event sign-ups/);
     assert.match(eventsHtml, /Open game night/);
     assert.match(eventsHtml, /Community Player/);
+    assert.match(eventsHtml, /href="tel:\+1 \(206\) 555-0100"/);
     assert.match(eventsHtml, /action="\/employee\/community-events\/3\/signups\/15\/remove" method="post">\s*<input type="hidden" name="_csrf" value="[a-f0-9]{64}"/);
     assert.match(eventsHtml, /Admission per person/);
     assert.match(eventsHtml, /action="\/employee\/community-events\/3\/update" method="post"/);

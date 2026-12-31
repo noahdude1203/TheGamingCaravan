@@ -1567,16 +1567,58 @@ h1 span {
     border-top: 1px solid rgb(255 255 255 / 9%);
 }
 .community-signup-form .button { min-height: 47px; justify-self: start; }
-.community-age-fields {
+.community-contact-fields {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+.community-contact-fields .booking-field { gap: 8px; }
+.community-contact-fields .booking-field label {
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 650;
+}
+.community-contact-fields .booking-field label span {
+    color: var(--muted);
+    font-weight: 400;
+}
+.community-contact-fields input {
+    width: 100%;
+    min-height: 47px;
+    padding: 11px 13px;
+    border: 1px solid rgb(255 255 255 / 16%);
+    border-radius: 4px;
+    background: #151512;
+    color: var(--text);
+    font: inherit;
+}
+.community-contact-fields input::placeholder { color: var(--muted); opacity: .8; }
+.community-contact-fields input:focus-visible {
+    outline: 2px solid var(--gold-bright);
+    outline-offset: 2px;
+}
+.community-attendees {
     grid-column: 1 / -1;
     margin: 0;
     padding: 14px;
     border: 1px solid rgb(255 255 255 / 10%);
 }
-.community-age-fields legend { padding-inline: 6px; color: var(--text); font-size: 13px; }
-.community-age-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.community-age-grid label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
-.community-age-grid input {
+.community-attendees legend { padding-inline: 6px; color: var(--text); font-size: 13px; }
+.community-attendees > .field-hint { display: block; margin: 0 0 12px; }
+.community-attendee-list { display: grid; gap: 10px; }
+.community-attendee-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 10px;
+    padding: 12px;
+    border: 1px solid rgb(255 255 255 / 9%);
+    background: rgb(255 255 255 / 2%);
+}
+.community-attendee-row label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; }
+.community-attendee-row input,
+.community-attendee-row select {
     width: 100%;
     min-height: 42px;
     padding: 9px 10px;
@@ -1584,9 +1626,15 @@ h1 span {
     background: rgb(255 255 255 / 3%);
     color: var(--text);
 }
+.community-attendee-row select option { background: #171717; color: var(--text); }
+.community-add-attendee { margin-top: 10px; }
+.community-remove-attendee { min-height: 42px !important; }
+.community-remove-attendee[hidden] { display: none; }
 .community-signup-form > .field-hint,
 .community-signup-summary,
-.community-signup-form > .button { grid-column: 1 / -1; }
+.community-signup-form > .button,
+.community-signup-form > .community-attendees { grid-column: 1 / -1; }
+.community-signup-form > .community-add-attendee { grid-column: 1 / -1; }
 .community-signup-summary {
     margin: 0;
     padding: 12px;
@@ -1594,6 +1642,10 @@ h1 span {
     background: rgb(212 173 98 / 6%);
     line-height: 1.6;
 }
+.community-attendee-summary,
+.community-attendee-roster { margin: 8px 0; padding-left: 22px; }
+.community-attendee-summary li,
+.community-attendee-roster li { margin: 3px 0; }
 .community-signup-notice, .community-signup-error {
     margin: 0 0 20px;
     padding: 15px 18px;
@@ -1652,6 +1704,7 @@ h1 span {
     .event-edit-wide, .event-edit-actions { grid-column: 1; }
     .community-event-heading { flex-direction: column; }
     .community-signup-form { grid-template-columns: 1fr; }
-    .community-age-grid { grid-template-columns: 1fr; }
+    .community-contact-fields { grid-template-columns: 1fr; }
+    .community-attendee-row { grid-template-columns: 1fr; }
     .community-signup-person { align-items: flex-start; flex-direction: column; }
 }

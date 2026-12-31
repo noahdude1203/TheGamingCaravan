@@ -86,6 +86,7 @@ test('community event creation uses the shared calendar lock and scheduled-event
 test('sign-ups count every attendee toward capacity and put full parties on the waitlist', async () => {
     async function signUpWithConfirmedCount(count, attendeeCount) {
         let insertedStatus;
+        let insertedAttendees;
         const connection = {
             async beginTransaction() {},
             async commit() {},
@@ -107,7 +108,8 @@ test('sign-ups count every attendee toward capacity and put full parties on the 
                 if (sql.includes('SELECT id, status FROM community_event_signups')) return [[], []];
                 if (sql.includes('COALESCE(SUM(attendee_count)')) return [[{ count }], []];
                 if (sql.includes('INSERT INTO community_event_signups')) {
-                    insertedStatus = values[5];
+                    insertedStatus = values[7];
+                    insertedAttendees = JSON.parse(values[6]);
                     return [{ insertId: 10 }, []];
                 }
                 throw new Error(`Unexpected query: ${sql}`);
@@ -118,9 +120,15 @@ test('sign-ups count every attendee toward capacity and put full parties on the 
             name: 'Casey Player',
             email: 'casey@example.com',
             attendeeCount,
-            ageRanges: { under_13: 0, '13_to_17': 0, '18_plus': attendeeCount }
+            ageRanges: { under_13: 0, '13_to_17': 0, '18_plus': attendeeCount },
+            attendees: Array.from({ length: attendeeCount }, (_, index) => ({
+                name: index === 0 ? 'Casey Player' : `Guest ${index + 1}`,
+                ageRange: '18_plus'
+            }))
         });
         assert.equal(result.signup.status, insertedStatus);
+        assert.equal(result.signup.attendeeDisplay.length, attendeeCount);
+        assert.equal(insertedAttendees.length, attendeeCount);
         assert.equal(result.signup.totalPriceDisplay, `$${(15.5 * attendeeCount).toFixed(2)}`);
         return insertedStatus;
     }
@@ -359,33 +367,50 @@ test('permanent deletion removes sign-ups before the event and schedule while re
     assert.equal(result.cancellationRecipients[0].attendeeCount, 2);
 });
 
-test('signup validation requires a name and valid email', () => {
+test('signup validation accepts named attendees with age bands and a contact email', () => {
     assert.deepEqual(communityEventService.validateSignup({
-        contact_name: ' Casey Player ',
         contact_email: 'CASEY@example.com ',
-        age_under_13: '1',
-        age_13_to_17: '2',
-        age_18_plus: '0'
+        contact_phone: '+1 (206) 555-0100',
+        attendee_name: [' Casey Player ', 'Teen Player', ' Child Player '],
+        attendee_age_range: ['18_plus', '13_to_17', 'under_13']
     }), {
         signup: {
             name: 'Casey Player',
             email: 'casey@example.com',
+            phone: '+1 (206) 555-0100',
             attendeeCount: 3,
-            ageRanges: { under_13: 1, '13_to_17': 2, '18_plus': 0 }
+            ageRanges: { under_13: 1, '13_to_17': 1, '18_plus': 1 },
+            attendees: [
+                { name: 'Casey Player', ageRange: '18_plus' },
+                { name: 'Teen Player', ageRange: '13_to_17' },
+                { name: 'Child Player', ageRange: 'under_13' }
+            ]
         }
     });
     assert.ok(communityEventService.validateSignup({
-        contact_name: 'Casey Player',
         contact_email: 'not-an-email',
-        age_under_13: '0',
-        age_13_to_17: '1',
-        age_18_plus: '0'
+        attendee_name: 'Casey Player',
+        attendee_age_range: '18_plus'
     }).error);
     assert.ok(communityEventService.validateSignup({
-        contact_name: 'Casey Player',
         contact_email: 'casey@example.com',
-        age_under_13: '0',
-        age_13_to_17: '0',
-        age_18_plus: '0'
+        attendee_name: ['Casey Player', ''],
+        attendee_age_range: ['18_plus', 'under_13']
+    }).error);
+    assert.ok(communityEventService.validateSignup({
+        contact_email: 'casey@example.com',
+        attendee_name: ['Casey Player', 'Second Player'],
+        attendee_age_range: ['18_plus']
+    }).error);
+    assert.ok(communityEventService.validateSignup({
+        contact_email: 'casey@example.com',
+        attendee_name: 'Casey Player',
+        attendee_age_range: 'adult'
+    }).error);
+    assert.ok(communityEventService.validateSignup({
+        contact_email: 'casey@example.com',
+        contact_phone: '555-CALL-NOW',
+        attendee_name: 'Casey Player',
+        attendee_age_range: '18_plus'
     }).error);
 });

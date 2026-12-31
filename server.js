@@ -107,7 +107,18 @@ app.engine('handlebars', expresshbs.engine({
 app.set('view engine', 'handlebars');
 app.set('views', path.join(__dirname, 'views'));
 
-app.use(express.urlencoded({ extended: false, limit: '10kb' }));
+const urlencodedParser = express.urlencoded({ extended: false, limit: '10kb' });
+const communitySignupBodyParser = express.urlencoded({
+    extended: false,
+    limit: '1mb',
+    parameterLimit: 2100
+});
+app.use((req, res, next) => {
+    if (req.method === 'POST' && /^\/community-events\/[^/]+\/signup$/.test(req.path)) {
+        return next();
+    }
+    return urlencodedParser(req, res, next);
+});
 app.use(express.static(path.join(__dirname, 'public')));
 app.use((req, res, next) => {
     if (!databaseStartupStarted || databaseReady) {
@@ -223,9 +234,14 @@ async function sendCommunitySignupEmail(event, signup, notification = signup.sta
     const totalPrice = signup.totalPriceDisplay || communityEventService.formatMoney(
         Number(event.price_per_person) * Number(signup.attendeeCount)
     );
+    const attendeeDetails = (signup.attendeeDisplay || []).map((attendee, index) =>
+        `Attendee ${index + 1}: ${attendee.name} (${attendee.ageRangeDisplay})`
+    );
     const attendanceDetails = [
         `Party size: ${signup.attendeeCount}`,
-        signup.ageRangeDisplay ? `Age ranges: ${signup.ageRangeDisplay}` : '',
+        ...(attendeeDetails.length ? attendeeDetails : [
+            signup.ageRangeDisplay ? `Age ranges: ${signup.ageRangeDisplay}` : ''
+        ]),
         `Admission: ${perPersonPrice} per person`,
         `Group total: ${totalPrice}`
     ].filter(Boolean);
@@ -507,53 +523,60 @@ app.get('/community-events', async function (req, res, next) {
     }
 });
 
-app.post('/community-events/:id/signup', communitySignupLimiter, verifyCsrfToken, async function (req, res, next) {
-    const { signup, error: validationError } = communityEventService.validateSignup(req.body);
-    if (validationError) {
-        try {
-            await renderCommunityEvents(req, res, 400, { signupError: validationError });
-        } catch (error) {
-            next(error);
-        }
-        return;
-    }
-
-    try {
-        const result = await communityEventService.registerForCommunityEvent(
-            pool,
-            Number(req.params.id),
-            signup
-        );
-        let emailDeliveryFailed = false;
-        try {
-            await sendCommunitySignupEmail(result.event, result.signup);
-        } catch (emailError) {
-            console.error('Community event confirmation email failed:', emailError);
-            emailDeliveryFailed = true;
-        }
-        await renderCommunityEvents(req, res, emailDeliveryFailed ? 502 : 201, {
-            signupStatus: result.signup.status,
-            registeredEventTitle: result.event.title,
-            registration: {
-                attendeeCount: result.signup.attendeeCount,
-                ageRangeDisplay: result.signup.ageRangeDisplay,
-                entryPriceDisplay: communityEventService.formatMoney(result.event.price_per_person),
-                totalPriceDisplay: result.signup.totalPriceDisplay
-            },
-            emailDeliveryFailed
-        });
-    } catch (error) {
-        if (error.statusCode) {
+app.post(
+    '/community-events/:id/signup',
+    communitySignupLimiter,
+    communitySignupBodyParser,
+    verifyCsrfToken,
+    async function (req, res, next) {
+        const { signup, error: validationError } = communityEventService.validateSignup(req.body);
+        if (validationError) {
             try {
-                await renderCommunityEvents(req, res, error.statusCode, { signupError: error.message });
-            } catch (renderError) {
-                next(renderError);
+                await renderCommunityEvents(req, res, 400, { signupError: validationError });
+            } catch (error) {
+                next(error);
             }
             return;
         }
-        next(error);
+
+        try {
+            const result = await communityEventService.registerForCommunityEvent(
+                pool,
+                Number(req.params.id),
+                signup
+            );
+            let emailDeliveryFailed = false;
+            try {
+                await sendCommunitySignupEmail(result.event, result.signup);
+            } catch (emailError) {
+                console.error('Community event confirmation email failed:', emailError);
+                emailDeliveryFailed = true;
+            }
+            await renderCommunityEvents(req, res, emailDeliveryFailed ? 502 : 201, {
+                signupStatus: result.signup.status,
+                registeredEventTitle: result.event.title,
+                registration: {
+                    attendeeCount: result.signup.attendeeCount,
+                    ageRangeDisplay: result.signup.ageRangeDisplay,
+                    attendees: result.signup.attendeeDisplay,
+                    entryPriceDisplay: communityEventService.formatMoney(result.event.price_per_person),
+                    totalPriceDisplay: result.signup.totalPriceDisplay
+                },
+                emailDeliveryFailed
+            });
+        } catch (error) {
+            if (error.statusCode) {
+                try {
+                    await renderCommunityEvents(req, res, error.statusCode, { signupError: error.message });
+                } catch (renderError) {
+                    next(renderError);
+                }
+                return;
+            }
+            next(error);
+        }
     }
-});
+);
 
 app.get(['/book', '/booking'], async function (req, res, next) {
     try {

@@ -17,6 +17,13 @@
                 {{/if}}
                 {{#if registration}}
                     <p>Your group: {{registration.attendeeCount}} attendee(s){{#if registration.ageRangeDisplay}} · Ages: {{registration.ageRangeDisplay}}{{/if}}</p>
+                    {{#if registration.attendees.length}}
+                        <ul class="community-attendee-summary">
+                            {{#each registration.attendees}}
+                                <li>{{name}} · {{ageRangeDisplay}}</li>
+                            {{/each}}
+                        </ul>
+                    {{/if}}
                     <p>Admission: {{registration.entryPriceDisplay}} per person · Group total: {{registration.totalPriceDisplay}}</p>
                 {{/if}}
             </div>
@@ -43,32 +50,57 @@
                         </div>
                         {{#if description}}<p class="community-event-description">{{description}}</p>{{/if}}
                         <form class="community-signup-form" action="/community-events/{{id}}/signup" method="post"
-                              data-community-signup-form data-price-per-person="{{price_per_person}}" data-capacity="{{capacity}}">
+                              data-community-signup-form data-event-id="{{id}}" data-price-per-person="{{price_per_person}}" data-capacity="{{capacity}}">
                             <input type="hidden" name="_csrf" value="{{../csrfToken}}">
-                            <div class="booking-field">
-                                <label for="community-name-{{id}}">Your name (group contact)</label>
-                                <input id="community-name-{{id}}" name="contact_name" autocomplete="name" maxlength="160" required>
-                            </div>
-                            <div class="booking-field">
-                                <label for="community-email-{{id}}">Email</label>
-                                <input id="community-email-{{id}}" name="contact_email" type="email" autocomplete="email" maxlength="254" required>
-                            </div>
-                            <fieldset class="community-age-fields">
-                                <legend>How many attendees are in each age range? Include yourself.</legend>
-                                <div class="community-age-grid">
-                                    <label for="community-age-under-13-{{id}}">Under 13
-                                        <input id="community-age-under-13-{{id}}" name="age_under_13" type="number" min="0" max="{{capacity}}" step="1" value="0" required>
-                                    </label>
-                                    <label for="community-age-13-to-17-{{id}}">13–17
-                                        <input id="community-age-13-to-17-{{id}}" name="age_13_to_17" type="number" min="0" max="{{capacity}}" step="1" value="0" required>
-                                    </label>
-                                    <label for="community-age-18-plus-{{id}}">18+
-                                        <input id="community-age-18-plus-{{id}}" name="age_18_plus" type="number" min="0" max="{{capacity}}" step="1" value="0" required>
-                                    </label>
+                            <div class="community-contact-fields">
+                                <div class="booking-field">
+                                    <label for="community-email-{{id}}">Contact email</label>
+                                    <input id="community-email-{{id}}" name="contact_email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required>
                                 </div>
-                                <span class="field-hint">Use age bands only; do not enter birth dates or exact ages.</span>
+                                <div class="booking-field">
+                                    <label for="community-phone-{{id}}">Phone number <span>(optional)</span></label>
+                                    <input id="community-phone-{{id}}" name="contact_phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="32" placeholder="(555) 555-5555">
+                                </div>
+                            </div>
+                            <fieldset class="community-attendees">
+                                <legend>Who is attending?</legend>
+                                <p class="field-hint">Add everyone attending. The first attendee's name will be used as the sign-up contact; confirmation goes to the contact email above.</p>
+                                <div class="community-attendee-list" data-attendee-list>
+                                    <div class="community-attendee-row" data-attendee-row>
+                                        <label for="community-attendee-name-{{id}}-1">Name
+                                            <input id="community-attendee-name-{{id}}-1" name="attendee_name" type="text" autocomplete="name" maxlength="160" required>
+                                        </label>
+                                        <label for="community-attendee-age-{{id}}-1">Age range
+                                            <select id="community-attendee-age-{{id}}-1" name="attendee_age_range" required>
+                                                <option value="">Choose an age range</option>
+                                                <option value="under_13">Under 13</option>
+                                                <option value="13_to_17">13–17</option>
+                                                <option value="18_plus">18+</option>
+                                            </select>
+                                        </label>
+                                        <button class="button button-outline community-remove-attendee" type="button" data-remove-attendee aria-label="Remove person 1" hidden>Remove person</button>
+                                    </div>
+                                </div>
+                                <button class="button button-outline community-add-attendee" type="button" data-add-attendee>Add person <span aria-hidden="true">+</span></button>
+                                <span class="field-hint">Select an age range only; do not enter birth dates or exact ages.</span>
                             </fieldset>
-                            <p class="community-signup-summary" data-signup-summary aria-live="polite">Enter the number of people in each age range to review your group size and total admission.</p>
+                            <template data-attendee-template>
+                                <div class="community-attendee-row" data-attendee-row>
+                                    <label>Name
+                                        <input name="attendee_name" type="text" maxlength="160" required>
+                                    </label>
+                                    <label>Age range
+                                        <select name="attendee_age_range" required>
+                                            <option value="">Choose an age range</option>
+                                            <option value="under_13">Under 13</option>
+                                            <option value="13_to_17">13–17</option>
+                                            <option value="18_plus">18+</option>
+                                        </select>
+                                    </label>
+                                    <button class="button button-outline community-remove-attendee" type="button" data-remove-attendee>Remove person</button>
+                                </div>
+                            </template>
+                            <p class="community-signup-summary" data-signup-summary aria-live="polite">Add each attendee to review your group size and total admission.</p>
                             <p class="field-hint">If your full group does not fit, the whole group will be waitlisted. Payment is not collected on this website.</p>
                             <button class="button button-gold" type="submit">Review and sign up <span aria-hidden="true">→</span></button>
                         </form>

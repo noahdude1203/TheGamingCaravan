@@ -135,10 +135,19 @@
                                     {{#each signups}}
                                         <div class="community-signup-person">
                                             <p>
-                                                <strong>{{contact_name}}</strong> · {{contact_email}} · {{status}}
+                                                <strong>{{contact_name}}</strong> · {{contact_email}}{{#if contact_phone}} · <a href="tel:{{contact_phone}}">{{contact_phone}}</a>{{/if}} · {{status}}
                                                 <br>{{attendee_count}} attendee(s){{#if ageRangeDisplay}} · Ages: {{ageRangeDisplay}}{{/if}}
                                                 · {{totalPriceDisplay}} · {{signed_up_display}}
                                             </p>
+                                            {{#if attendees.length}}
+                                                <ul class="community-attendee-roster">
+                                                    {{#each attendees}}
+                                                        <li>{{name}} · {{ageRangeDisplay}}</li>
+                                                    {{/each}}
+                                                </ul>
+                                            {{else}}
+                                                <p class="field-hint">Individual attendee names were not collected for this sign-up.</p>
+                                            {{/if}}
                                             {{#unless (eq status "removed")}}
                                                 <form action="/employee/community-events/{{../id}}/signups/{{id}}/remove" method="post">
                                                     <input type="hidden" name="_csrf" value="{{../../csrfToken}}">

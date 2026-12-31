@@ -91,29 +91,51 @@ function validateEvent(body, now = new Date()) {
 
 function validateSignup(body) {
     body = body || {};
-    const name = typeof body.contact_name === 'string' ? body.contact_name.trim() : '';
     const email = typeof body.contact_email === 'string' ? body.contact_email.trim().toLowerCase() : '';
-    if (!name || name.length > 160 || email.length > 254 || !EMAIL_PATTERN.test(email)) {
-        return { error: 'Enter your name and a valid email address to sign up.' };
+    const phone = typeof body.contact_phone === 'string' ? body.contact_phone.trim() : '';
+    const phoneDigitCount = phone.replace(/\D/g, '').length;
+    if (email.length > 254 || !EMAIL_PATTERN.test(email)) {
+        return { error: 'Enter a valid email address to sign up.' };
     }
+    if ((body.contact_phone != null && typeof body.contact_phone !== 'string') ||
+        phone.length > 32 ||
+        (phone && (!/^\+?[0-9\s().-]+$/.test(phone) || phoneDigitCount < 7 || phoneDigitCount > 15))) {
+        return { error: 'Enter a valid phone number or leave the phone field blank.' };
+    }
+    const names = Array.isArray(body.attendee_name)
+        ? body.attendee_name
+        : typeof body.attendee_name === 'string' ? [body.attendee_name] : [];
+    const ageBandInputs = Array.isArray(body.attendee_age_range)
+        ? body.attendee_age_range
+        : typeof body.attendee_age_range === 'string' ? [body.attendee_age_range] : [];
+    if (names.length < 1 || names.length > 1000 || names.length !== ageBandInputs.length) {
+        return { error: 'Add at least one attendee and provide a name and age range for each person.' };
+    }
+
     const ageRanges = {};
-    let attendeeCount = 0;
     for (const [key] of AGE_BANDS) {
-        const input = body[`age_${key}`];
-        if (typeof input !== 'string' || !/^\d+$/.test(input)) {
-            return { error: 'Enter a valid count for each attendee age range.' };
-        }
-        const count = Number(input);
-        if (!Number.isSafeInteger(count) || count > 1000) {
-            return { error: 'Each attendee age range must be between 0 and 1,000 people.' };
-        }
-        ageRanges[key] = count;
-        attendeeCount += count;
+        ageRanges[key] = 0;
     }
-    if (attendeeCount < 1 || attendeeCount > 1000) {
-        return { error: 'Enter at least one attendee, including yourself, and no more than 1,000 people.' };
+    const attendees = [];
+    for (let index = 0; index < names.length; index += 1) {
+        const name = typeof names[index] === 'string' ? names[index].trim() : '';
+        const ageRange = ageBandInputs[index];
+        if (!name || name.length > 160 || !AGE_BANDS.some(([key]) => key === ageRange)) {
+            return { error: 'Enter a name and choose a valid age range for every attendee.' };
+        }
+        attendees.push({ name, ageRange });
+        ageRanges[ageRange] += 1;
     }
-    return { signup: { name, email, attendeeCount, ageRanges } };
+    return {
+        signup: {
+            name: attendees[0].name,
+            email,
+            phone: phone || null,
+            attendeeCount: attendees.length,
+            ageRanges,
+            attendees
+        }
+    };
 }
 
 function formatMoney(amount) {
@@ -132,6 +154,26 @@ function formatAgeRanges(ageRanges) {
         .filter(([key]) => Number(ageRanges[key]) > 0)
         .map(([key, label]) => `${ageRanges[key]} ${label}`)
         .join(', ');
+}
+
+function formatAttendees(attendees) {
+    return attendees.map((attendee) => {
+        const ageBand = AGE_BANDS.find(([key]) => key === attendee.ageRange);
+        return {
+            name: attendee.name,
+            ageRangeDisplay: ageBand ? ageBand[1] : 'Age range not recorded'
+        };
+    });
+}
+
+function parseAttendees(value) {
+    if (!value) return [];
+    const attendees = JSON.parse(value);
+    if (!Array.isArray(attendees)) return [];
+    return attendees.filter((attendee) =>
+        attendee && typeof attendee.name === 'string' &&
+        AGE_BANDS.some(([key]) => key === attendee.ageRange)
+    );
 }
 
 function parseAgeRanges(value) {
@@ -279,7 +321,9 @@ async function getCommunityEventSignups(pool) {
     const [signups] = await pool.query(`
         SELECT community_event_signups.id, community_event_signups.community_event_id,
                community_event_signups.contact_name, community_event_signups.contact_email,
+               community_event_signups.contact_phone,
                community_event_signups.attendee_count, community_event_signups.age_ranges_json,
+               community_event_signups.attendees_json,
                community_event_signups.status,
                DATE_FORMAT(community_event_signups.created_at, '%b %e, %Y at %l:%i %p') AS signed_up_display
         FROM community_event_signups
@@ -288,6 +332,8 @@ async function getCommunityEventSignups(pool) {
     return signups.map((signup) => {
         signup.ageRanges = parseAgeRanges(signup.age_ranges_json);
         signup.ageRangeDisplay = formatAgeRanges(signup.ageRanges);
+        signup.attendees = parseAttendees(signup.attendees_json);
+        signup.attendeeDisplay = formatAttendees(signup.attendees);
         return signup;
     });
 }
@@ -344,16 +390,35 @@ async function registerForCommunityEvent(pool, eventId, signup) {
         if (existing.length) {
             await connection.execute(
                 `UPDATE community_event_signups
-                 SET contact_name = ?, attendee_count = ?, age_ranges_json = ?, status = ?
+                 SET contact_name = ?, contact_phone = ?, attendee_count = ?,
+                     age_ranges_json = ?, attendees_json = ?, status = ?
                  WHERE id = ?`,
-                [signup.name, signup.attendeeCount, JSON.stringify(signup.ageRanges), status, existing[0].id]
+                [
+                    signup.name,
+                    signup.phone || null,
+                    signup.attendeeCount,
+                    JSON.stringify(signup.ageRanges),
+                    JSON.stringify(signup.attendees),
+                    status,
+                    existing[0].id
+                ]
             );
         } else {
             await connection.execute(
                 `INSERT INTO community_event_signups
-                    (community_event_id, contact_name, contact_email, attendee_count, age_ranges_json, status)
-                 VALUES (?, ?, ?, ?, ?, ?)`,
-                [eventId, signup.name, signup.email, signup.attendeeCount, JSON.stringify(signup.ageRanges), status]
+                    (community_event_id, contact_name, contact_email, contact_phone,
+                     attendee_count, age_ranges_json, attendees_json, status)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                [
+                    eventId,
+                    signup.name,
+                    signup.email,
+                    signup.phone || null,
+                    signup.attendeeCount,
+                    JSON.stringify(signup.ageRanges),
+                    JSON.stringify(signup.attendees),
+                    status
+                ]
             );
         }
         await connection.commit();
@@ -365,6 +430,7 @@ async function registerForCommunityEvent(pool, eventId, signup) {
                 ...signup,
                 status,
                 ageRangeDisplay: formatAgeRanges(signup.ageRanges),
+                attendeeDisplay: formatAttendees(signup.attendees),
                 totalPrice,
                 totalPriceDisplay: formatMoney(totalPrice)
             }
@@ -385,6 +451,7 @@ async function registerForCommunityEvent(pool, eventId, signup) {
 function decorateSignup(signup, event) {
     const attendeeCount = Number(signup.attendee_count);
     const ageRanges = parseAgeRanges(signup.age_ranges_json);
+    const attendees = parseAttendees(signup.attendees_json);
     const totalPrice = calculateTotalPrice(event.price_per_person, attendeeCount);
     return {
         ...signup,
@@ -392,6 +459,8 @@ function decorateSignup(signup, event) {
         email: signup.contact_email,
         attendeeCount,
         ageRanges,
+        attendees,
+        attendeeDisplay: formatAttendees(attendees),
         ageRangeDisplay: formatAgeRanges(ageRanges),
         totalPrice,
         totalPriceDisplay: formatMoney(totalPrice)
@@ -410,7 +479,7 @@ async function promoteWaitlist(connection, eventId, event) {
     );
     let availableSpots = Number(event.capacity) - Number(confirmed.count);
     const [waitlist] = await connection.execute(
-        `SELECT id, contact_name, contact_email, attendee_count, age_ranges_json
+        `SELECT id, contact_name, contact_email, contact_phone, attendee_count, age_ranges_json, attendees_json
          FROM community_event_signups
          WHERE community_event_id = ? AND status = 'waitlist'
          ORDER BY created_at, id
@@ -437,7 +506,7 @@ async function promoteWaitlist(connection, eventId, event) {
 
 async function getActiveSignups(connection, eventId, event) {
     const [signups] = await connection.execute(
-        `SELECT id, contact_name, contact_email, attendee_count, age_ranges_json, status
+        `SELECT id, contact_name, contact_email, contact_phone, attendee_count, age_ranges_json, attendees_json, status
          FROM community_event_signups
          WHERE community_event_id = ? AND status IN ('confirmed', 'waitlist')
          ORDER BY created_at, id`,
@@ -631,7 +700,7 @@ async function removeCommunityEventSignup(pool, eventId, signupId) {
         }
 
         const [signups] = await connection.execute(
-            `SELECT id, contact_name, contact_email, attendee_count, age_ranges_json, status
+            `SELECT id, contact_name, contact_email, contact_phone, attendee_count, age_ranges_json, attendees_json, status
              FROM community_event_signups
              WHERE id = ? AND community_event_id = ?
              FOR UPDATE`,
