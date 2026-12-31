@@ -23,6 +23,23 @@ const sessionCookieName = 'tgc.employee.sid';
 const sessionSecret = process.env.SESSION_SECRET;
 const gameImageDirectory = path.join(__dirname, 'public', 'uploads', 'games');
 const gameImageUrlPrefix = '/uploads/games/';
+const publicSiteOrigin = 'https://thegamingcaravan.com';
+const mcpResources = [
+    {
+        uri: `${publicSiteOrigin}/llms.txt`,
+        name: 'Site overview',
+        description: 'Concise guide to The Gaming Caravan and its public pages.',
+        mimeType: 'text/plain',
+        filePath: path.join(__dirname, 'public', 'llms.txt')
+    },
+    {
+        uri: `${publicSiteOrigin}/index.md`,
+        name: 'Homepage in Markdown',
+        description: 'Markdown representation of The Gaming Caravan homepage.',
+        mimeType: 'text/markdown',
+        filePath: path.join(__dirname, 'public', 'index.md')
+    }
+];
 const GAME_GENRES = [
     'Cooperative',
     'Strategy',
@@ -91,6 +108,12 @@ app.use((req, res, next) => {
     next();
 });
 
+app.use((req, res, next) => {
+    const canonicalPath = req.path === '/booking' ? '/book' : req.path;
+    res.locals.canonicalUrl = `${publicSiteOrigin}${canonicalPath}`;
+    next();
+});
+
 app.engine('handlebars', expresshbs.engine({
     defaultLayout: 'main',
     layoutsDir: path.join(__dirname, 'views', 'layouts'),
@@ -119,6 +142,104 @@ app.use((req, res, next) => {
     }
     return urlencodedParser(req, res, next);
 });
+
+app.get('/.well-known/mcp/server-card.json', function (req, res) {
+    res.type('application/json').sendFile(
+        path.join(__dirname, 'public', '.well-known', 'mcp', 'server-card.json'),
+        { dotfiles: 'allow' }
+    );
+});
+
+app.post('/mcp', express.json({ limit: '32kb', type: 'application/json' }), async function (req, res, next) {
+    const request = req.body;
+    if (!request || typeof request !== 'object' || Array.isArray(request) ||
+        request.jsonrpc !== '2.0' || typeof request.method !== 'string') {
+        res.status(400).json({
+            jsonrpc: '2.0',
+            id: request && request.id !== undefined ? request.id : null,
+            error: { code: -32600, message: 'Invalid JSON-RPC request.' }
+        });
+        return;
+    }
+
+    if (request.method.startsWith('notifications/')) {
+        res.status(202).end();
+        return;
+    }
+
+    if (typeof request.id !== 'string' && !Number.isInteger(request.id)) {
+        res.status(400).json({
+            jsonrpc: '2.0',
+            id: null,
+            error: { code: -32600, message: 'Invalid JSON-RPC request ID.' }
+        });
+        return;
+    }
+
+    let result;
+    try {
+        switch (request.method) {
+            case 'initialize':
+                result = {
+                    protocolVersion: '2025-06-18',
+                    capabilities: { resources: {} },
+                    serverInfo: {
+                        name: 'the-gaming-caravan',
+                        title: 'The Gaming Caravan',
+                        version: '1.0.0'
+                    },
+                    instructions: 'Use the read-only resources to learn about The Gaming Caravan and its public website.'
+                };
+                break;
+            case 'ping':
+                result = {};
+                break;
+            case 'resources/list':
+                result = {
+                    resources: mcpResources.map(({ uri, name, description, mimeType }) => ({
+                        uri, name, description, mimeType
+                    }))
+                };
+                break;
+            case 'resources/read': {
+                const resourceUri = request.params && typeof request.params === 'object'
+                    ? request.params.uri
+                    : null;
+                const resource = mcpResources.find((item) => item.uri === resourceUri);
+                if (!resource) {
+                    res.json({
+                        jsonrpc: '2.0',
+                        id: request.id,
+                        error: { code: -32602, message: 'Unknown resource URI.' }
+                    });
+                    return;
+                }
+                const text = await fs.readFile(resource.filePath, 'utf8');
+                result = {
+                    contents: [{
+                        uri: resource.uri,
+                        mimeType: resource.mimeType,
+                        text
+                    }]
+                };
+                break;
+            }
+            default:
+                res.json({
+                    jsonrpc: '2.0',
+                    id: request.id,
+                    error: { code: -32601, message: 'Method not found.' }
+                });
+                return;
+        }
+    } catch (error) {
+        next(error);
+        return;
+    }
+
+    res.json({ jsonrpc: '2.0', id: request.id, result });
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 app.use((req, res, next) => {
     if (!databaseStartupStarted || databaseReady) {
@@ -276,6 +397,7 @@ async function renderCommunityEvents(req, res, status = 200, extra = {}) {
     const events = await communityEventService.getCommunityEvents(pool);
     res.status(status).render('community-events', {
         pageTitle: 'Community Events | The Gaming Caravan',
+        pageDescription: 'Find upcoming public game days hosted by The Gaming Caravan and reserve a spot.',
         csrfToken: createCsrfToken(req),
         events,
         ...extra
@@ -483,14 +605,26 @@ function handleGameImageUpload(req, res, next) {
 }
 
 app.get('/', function (req, res) {
+    res.setHeader(
+        'Link',
+        `<${publicSiteOrigin}/llms.txt>; rel="describedby"; type="text/plain", ` +
+        `<${publicSiteOrigin}/index.md>; rel="alternate"; type="text/markdown"`
+    );
+    if (req.accepts(['text/html', 'text/markdown']) === 'text/markdown') {
+        res.type('text/markdown').sendFile(path.join(__dirname, 'public', 'index.md'));
+        return;
+    }
     res.status(200).render('home', {
-        pageTitle: 'The Gaming Caravan: Home'
+        pageTitle: 'The Gaming Caravan | Mobile Board Game Events',
+        pageDescription: 'The Gaming Caravan brings board game experiences to corporate events, weddings, parties, and community gatherings.',
+        isHomePage: true
     });
 });
 
 app.get('/about', function (req, res) {
     res.status(200).render('about', {
-        pageTitle: 'About | The Gaming Caravan'
+        pageTitle: 'About | The Gaming Caravan',
+        pageDescription: 'Learn about The Gaming Caravan and its hosted board gaming experiences for events and gatherings.'
     });
 });
 
@@ -499,6 +633,7 @@ app.get('/gallery', async function (req, res, next) {
         const games = await loadBoardGames();
         res.status(200).render('gallery', {
             pageTitle: 'Gallery | The Gaming Caravan',
+            pageDescription: 'Explore games available for events hosted by The Gaming Caravan.',
             games
         });
     } catch (error) {
@@ -508,7 +643,22 @@ app.get('/gallery', async function (req, res, next) {
 
 app.get('/contact', function (req, res) {
     res.status(200).render('contact', {
-        pageTitle: 'Contact | The Gaming Caravan'
+        pageTitle: 'Contact | The Gaming Caravan',
+        pageDescription: 'Contact The Gaming Caravan about board game events, bookings, and community game days.'
+    });
+});
+
+app.get('/privacy', function (req, res) {
+    res.status(200).render('privacy', {
+        pageTitle: 'Privacy | The Gaming Caravan',
+        pageDescription: 'Privacy information for booking requests, community event sign-ups, and use of The Gaming Caravan website.'
+    });
+});
+
+app.get('/terms', function (req, res) {
+    res.status(200).render('terms', {
+        pageTitle: 'Terms | The Gaming Caravan',
+        pageDescription: 'Website and event booking terms for The Gaming Caravan.'
     });
 });
 
@@ -588,6 +738,7 @@ app.get(['/book', '/booking'], async function (req, res, next) {
         );
         res.status(200).render('booking', {
             pageTitle: 'Request a Booking | The Gaming Caravan',
+            pageDescription: 'Request a hosted board gaming experience for your corporate event, wedding, party, or gathering.',
             csrfToken: createCsrfToken(req),
             earliestDate,
             initialMonth: earliestDate.slice(0, 7),

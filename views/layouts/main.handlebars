@@ -4,8 +4,45 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{pageTitle}}</title>
+    {{#if pageDescription}}<meta name="description" content="{{pageDescription}}">{{/if}}
+    <link rel="canonical" href="{{canonicalUrl}}">
     <meta name="theme-color" content="#10100f">
     <link rel="stylesheet" href="/style.css">
+    <script type="application/ld+json">
+        {
+            "@context": "https://schema.org",
+            "@graph": [
+                {
+                    "@type": "Organization",
+                    "@id": "https://thegamingcaravan.com/#organization",
+                    "name": "The Gaming Caravan LLC",
+                    "url": "https://thegamingcaravan.com/",
+                    "description": "Mobile board gaming experiences for corporate events, weddings, parties, and community gatherings.",
+                    "email": "master-noah@thegamingcaravan.com",
+                    "contactPoint": {
+                        "@type": "ContactPoint",
+                        "contactType": "general inquiries",
+                        "email": "master-noah@thegamingcaravan.com"
+                    }
+                },
+                {
+                    "@type": "WebSite",
+                    "@id": "https://thegamingcaravan.com/#website",
+                    "name": "The Gaming Caravan",
+                    "url": "https://thegamingcaravan.com/",
+                    "publisher": { "@id": "https://thegamingcaravan.com/#organization" }
+                }{{#if isHomePage}},
+                {
+                    "@type": "WebPage",
+                    "@id": "https://thegamingcaravan.com/#webpage",
+                    "name": "The Gaming Caravan | Mobile Board Game Events",
+                    "url": "https://thegamingcaravan.com/",
+                    "isPartOf": { "@id": "https://thegamingcaravan.com/#website" },
+                    "about": { "@id": "https://thegamingcaravan.com/#organization" }
+                }{{/if}}
+            ]
+        }
+    </script>
 </head>
 <body>
     <header class="site-header">
@@ -25,7 +62,10 @@
     <footer class="site-footer">
         <span>THE GAMING CARAVAN LLC</span>
         <div class="footer-links">
+            <a href="/about">About</a>
             <a href="/contact">Get in touch</a>
+            <a href="/privacy">Privacy</a>
+            <a href="/terms">Terms</a>
             <a href="/employee/login">Employee login</a>
         </div>
     </footer>

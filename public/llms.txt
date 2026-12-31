@@ -1,0 +1,20 @@
+# The Gaming Caravan
+
+> The Gaming Caravan LLC brings board gaming experiences to corporate events, weddings, parties, and community gatherings.
+
+The Gaming Caravan is an event service offering hosted gaming experiences. Booking requests are not confirmed until an employee follows up. Community event listings include availability and admission information; the website does not collect admission payments.
+
+## Public pages
+
+- [Home](https://thegamingcaravan.com/): Overview of The Gaming Caravan.
+- [About](https://thegamingcaravan.com/about): Our approach to hosted gaming experiences.
+- [Gallery](https://thegamingcaravan.com/gallery): Games available for events.
+- [Booking](https://thegamingcaravan.com/book): Request an event booking.
+- [Community events](https://thegamingcaravan.com/community-events): Upcoming public game days and sign-ups.
+- [Contact](https://thegamingcaravan.com/contact): Contact details and event inquiries.
+- [Privacy](https://thegamingcaravan.com/privacy): Information submitted through the website.
+- [Terms](https://thegamingcaravan.com/terms): Website and booking details.
+
+## Contact
+
+- Email: [master-noah@thegamingcaravan.com](mailto:master-noah@thegamingcaravan.com)

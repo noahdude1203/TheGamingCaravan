@@ -23,3 +23,7 @@ Public event times are reserved on the same booking calendar. Visitors can sign 
 When an event fills, new parties are waitlisted. If an employee removes a sign-up, the app promotes whole waitlisted parties in order when they fit the newly available capacity, then emails each promoted party. Employees can remove attendees from the sign-up roster; the removed contact receives an email, and any notification delivery failures are reported in the portal.
 
 Community event confirmation, waitlist, removal, and promotion emails use SMTP. Configure `SMTP_HOST`, `SMTP_FROM`, and optionally `SMTP_PORT` (defaults to `587`), `SMTP_USER`, and `SMTP_PASSWORD` in the deployment environment. Use port `465` for implicit TLS. Admission is informational; the website does not collect payment. If email delivery is unavailable, sign-up or removal changes remain recorded and the page or employee portal reports the failed notifications.
+
+## Agent and search discovery
+
+The public site publishes `robots.txt`, `sitemap.xml`, and `llms.txt` from `public/`. The homepage also has a Markdown alternate at `/index.md`. The MCP Server Card is available at `/.well-known/mcp/server-card.json` and advertises a read-only Streamable HTTP endpoint at `/mcp`, which exposes the site overview and homepage Markdown as MCP resources.

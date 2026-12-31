@@ -1,0 +1,33 @@
+{
+    "$schema": "https://static.modelcontextprotocol.io/schemas/mcp-server-card/v1.json",
+    "version": "1.0",
+    "protocolVersion": "2025-06-18",
+    "serverInfo": {
+        "name": "the-gaming-caravan",
+        "title": "The Gaming Caravan",
+        "version": "1.0.0"
+    },
+    "description": "Read-only access to information about The Gaming Caravan and its public website.",
+    "websiteUrl": "https://thegamingcaravan.com/",
+    "transport": {
+        "type": "streamable-http",
+        "endpoint": "https://thegamingcaravan.com/mcp"
+    },
+    "capabilities": {
+        "resources": {}
+    },
+    "resources": [
+        {
+            "name": "Site overview",
+            "uri": "https://thegamingcaravan.com/llms.txt",
+            "description": "Concise guide to The Gaming Caravan and its public pages.",
+            "mimeType": "text/plain"
+        },
+        {
+            "name": "Homepage in Markdown",
+            "uri": "https://thegamingcaravan.com/index.md",
+            "description": "Markdown representation of The Gaming Caravan homepage.",
+            "mimeType": "text/markdown"
+        }
+    ]
+}

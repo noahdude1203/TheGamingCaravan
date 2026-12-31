@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /employee/
+Disallow: /booking/availability
+
+Content-Signal: search=yes, ai-train=no
+Sitemap: https://thegamingcaravan.com/sitemap.xml
