@@ -131,3 +131,31 @@ test('monthly availability excludes blackouts, booked overlaps, and Sundays', as
     assert.equal(result.slotsByDate['2027-02-22'].includes('10:00'), false);
     assert.equal(result.slotsByDate['2027-02-22'].includes('13:00'), true);
 });
+
+test('monthly availability reserves community event times from public booking slots', async () => {
+    const fakePool = {
+        async execute(sql) {
+            if (sql.includes('booking_blackouts') || sql.includes('booking_requests')) {
+                return [[], []];
+            }
+            if (sql.includes('scheduled_events')) {
+                return [[{
+                    starts_at: '2027-02-22 14:00',
+                    ends_at: '2027-02-22 16:00'
+                }], []];
+            }
+            throw new Error(`Unexpected availability query: ${sql}`);
+        }
+    };
+    const result = await bookingService.getMonthAvailability(
+        fakePool,
+        '2027-02',
+        3,
+        new Date('2027-02-01T20:00:00Z')
+    );
+
+    assert.equal(result.slotsByDate['2027-02-22'].includes('11:00'), true);
+    assert.equal(result.slotsByDate['2027-02-22'].includes('11:30'), false);
+    assert.equal(result.slotsByDate['2027-02-22'].includes('14:00'), false);
+    assert.equal(result.slotsByDate['2027-02-22'].includes('16:00'), true);
+});

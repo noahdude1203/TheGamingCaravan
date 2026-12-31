@@ -15,8 +15,83 @@
             <a href="/employee">Portal home</a>
             <a href="/employee/bookings">Booking requests</a>
             <a href="/employee/games">Manage games</a>
+            <a href="#community-events">Community events</a>
         </nav>
         {{#if notice}}<p class="employee-notice" role="status">{{notice}}</p>{{/if}}
+
+        <section class="event-section" id="community-events">
+            <div class="event-section-heading">
+                <h2>Create a community event</h2>
+            </div>
+            <p class="section-copy">Published events appear on the public Community Events page and reserve their time in the booking calendar.</p>
+            <form class="community-event-create-form" action="/employee/community-events" method="post">
+                <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                <div class="booking-fields-grid">
+                    <div class="booking-field">
+                        <label for="community-event-title">Event name</label>
+                        <input id="community-event-title" name="title" maxlength="160" required>
+                    </div>
+                    <div class="booking-field">
+                        <label for="community-event-location">Location <span>optional</span></label>
+                        <input id="community-event-location" name="location" maxlength="255">
+                    </div>
+                    <div class="booking-field">
+                        <label for="community-event-start">Starts (Pacific Time)</label>
+                        <input id="community-event-start" name="starts_at" type="datetime-local" required>
+                    </div>
+                    <div class="booking-field">
+                        <label for="community-event-end">Ends (Pacific Time)</label>
+                        <input id="community-event-end" name="ends_at" type="datetime-local" required>
+                    </div>
+                    <div class="booking-field">
+                        <label for="community-event-capacity">Capacity (people)</label>
+                        <input id="community-event-capacity" name="capacity" type="number" min="1" max="1000" required>
+                    </div>
+                    <div class="booking-field booking-field-wide">
+                        <label for="community-event-description">Event details</label>
+                        <textarea id="community-event-description" name="description" maxlength="5000" rows="4"></textarea>
+                    </div>
+                </div>
+                <button class="button button-gold" type="submit">Publish community event</button>
+            </form>
+        </section>
+
+        <section class="event-section">
+            <div class="event-section-heading">
+                <h2>Community event sign-ups</h2>
+                <span class="event-count">{{communityEvents.length}}</span>
+            </div>
+            {{#if communityEvents.length}}
+                <div class="employee-records">
+                    {{#each communityEvents}}
+                        <article class="employee-record event-record">
+                            <div class="event-record-heading">
+                                <div><span class="card-number">COMMUNITY EVENT</span><h2>{{title}}</h2></div>
+                                <span class="event-status">{{confirmed_count}} / {{capacity}} spots</span>
+                            </div>
+                            <div class="event-summary-grid">
+                                <p><strong>When</strong>{{starts_at_display}}<br>to {{ends_at_display}}</p>
+                                {{#if location}}<p><strong>Location</strong>{{location}}</p>{{/if}}
+                                <p><strong>Waitlist</strong>{{waitlist_count}} people</p>
+                            </div>
+                            {{#if description}}<p class="event-notes"><strong>Event details</strong>{{description}}</p>{{/if}}
+                            {{#if signups.length}}
+                                <div class="community-signup-roster">
+                                    <h3>Attendees and waitlist</h3>
+                                    {{#each signups}}
+                                        <p><strong>{{contact_name}}</strong> · {{contact_email}} · {{status}} · {{signed_up_display}}</p>
+                                    {{/each}}
+                                </div>
+                            {{else}}
+                                <p class="empty-state">No sign-ups yet.</p>
+                            {{/if}}
+                        </article>
+                    {{/each}}
+                </div>
+            {{else}}
+                <p class="empty-state">No community events have been published yet.</p>
+            {{/if}}
+        </section>
 
         <section class="event-section">
             <div class="event-section-heading">

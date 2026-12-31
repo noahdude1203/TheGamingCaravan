@@ -87,6 +87,24 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
 
     database.pool.query = async (sql) => {
         if (sql.includes('COUNT(*)')) return [[{ count: 1 }], []];
+        if (sql.includes('FROM community_events')) {
+            return [[{
+                id: 3,
+                title: 'Open game night',
+                description: 'A public event description.',
+                location: 'Community hall',
+                capacity: 1,
+                starts_at: '2027-02-15 18:00',
+                ends_at: '2027-02-15 20:00',
+                date_display: 'Mon, Feb 15, 2027',
+                start_time_display: '6:00 PM',
+                end_time_display: '8:00 PM',
+                starts_at_display: 'Mon, Feb 15, 2027 at 6:00 PM',
+                ends_at_display: 'Mon, Feb 15, 2027 at 8:00 PM',
+                confirmed_count: 0,
+                waitlist_count: 0
+            }], []];
+        }
         if (sql.includes('FROM board_games')) {
             return [[{
                 id: 1,
@@ -139,6 +157,13 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     assert.match(publicBookingHtml, /Orange available dates indicate the short-notice rate/);
     assert.match(publicBookingHtml, /Test Game/);
     assert.match(publicBookingHtml, /Genres <span>optional<\/span>/);
+    const communityEventsPage = await fetch(`${origin}/community-events`);
+    assert.equal(communityEventsPage.status, 200);
+    const communityEventsHtml = await communityEventsPage.text();
+    assert.match(communityEventsHtml, /Community<br><span>events\./);
+    assert.match(communityEventsHtml, /Open game night/);
+    assert.match(communityEventsHtml, /1 spot left/);
+    assert.match(communityEventsHtml, /name="contact_email"/);
     const bookingCsrfToken = publicBookingHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
     const availability = await fetch(`${origin}/booking/availability?month=2027-01&duration=3`);
     assert.equal(availability.status, 200);
@@ -208,8 +233,22 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     const eventsPage = await fetch(`${origin}/employee/events`, {
         headers: { cookie: employeeCookie }
     });
+    const eventsHtml = await eventsPage.text();
     assert.equal(eventsPage.status, 200);
-    assert.match(await eventsPage.text(), /Upcoming events/);
+    assert.match(eventsHtml, /Upcoming events/);
+    assert.match(eventsHtml, /Create a community event/);
+    assert.match(eventsHtml, /Community event sign-ups/);
+    assert.match(eventsHtml, /Open game night/);
+    const eventCsrfToken = eventsHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
+    const invalidCommunityEvent = await fetch(`${origin}/employee/community-events`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: employeeCookie
+        },
+        body: new URLSearchParams({ _csrf: eventCsrfToken })
+    });
+    assert.equal(invalidCommunityEvent.status, 400);
 
     const gamesPage = await fetch(`${origin}/employee/games`, {
         headers: { cookie: employeeCookie }

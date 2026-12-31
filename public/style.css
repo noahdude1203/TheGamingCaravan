@@ -1529,9 +1529,79 @@ h1 span {
 .event-completed-section { margin-top: 42px; }
 .event-record-completed { opacity: .78; }
 
+.community-events-section { padding-bottom: 70px; }
+.community-event-list { display: grid; gap: 18px; }
+.community-event-card {
+    padding: 24px;
+    border: 1px solid rgb(255 255 255 / 12%);
+    background: rgb(255 255 255 / 2%);
+}
+.community-event-heading {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 18px;
+}
+.community-event-heading .eyebrow { margin: 0 0 9px; }
+.community-event-heading h2 {
+    margin: 0;
+    font-family: Georgia, "Times New Roman", serif;
+    font-size: clamp(25px, 4vw, 36px);
+    font-weight: 400;
+}
+.community-event-spots {
+    flex: 0 0 auto;
+    padding: 7px 10px;
+    border: 1px solid rgb(212 173 98 / 45%);
+    color: var(--gold-bright);
+    font-size: 12px;
+}
+.community-event-description { margin: 18px 0 0; color: var(--muted); line-height: 1.7; white-space: pre-wrap; }
+.community-signup-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+    align-items: end;
+    gap: 12px;
+    margin-top: 22px;
+    padding-top: 18px;
+    border-top: 1px solid rgb(255 255 255 / 9%);
+}
+.community-signup-form .button { min-height: 47px; }
+.community-signup-notice, .community-signup-error {
+    margin: 0 0 20px;
+    padding: 15px 18px;
+    border: 1px solid rgb(212 173 98 / 40%);
+    background: rgb(212 173 98 / 7%);
+    color: var(--text);
+    line-height: 1.6;
+}
+.community-signup-error { border-color: rgb(220 105 105 / 45%); }
+.community-event-create-form {
+    display: grid;
+    gap: 18px;
+    padding: 22px;
+    border: 1px solid rgb(255 255 255 / 12%);
+    background: rgb(255 255 255 / 2%);
+}
+.community-event-create-form .booking-fields-grid { margin: 0; }
+.community-event-create-form .booking-field input,
+.community-event-create-form .booking-field textarea {
+    width: 100%;
+    min-height: 47px;
+    padding: 11px 13px;
+    border: 1px solid rgb(255 255 255 / 14%);
+    background: rgb(255 255 255 / 3%);
+    color: var(--text);
+}
+.community-signup-roster { margin-top: 18px; padding-top: 12px; border-top: 1px solid rgb(255 255 255 / 9%); }
+.community-signup-roster h3 { color: var(--gold-bright); font-size: 14px; }
+.community-signup-roster p { overflow-wrap: anywhere; }
+
 @media (max-width: 700px) {
     .booking-request-heading, .event-record-heading { flex-direction: column; }
     .request-details, .event-summary-grid, .event-edit-form { grid-template-columns: 1fr; }
     .request-details > div:nth-child(odd) { border-right: 0; }
     .event-edit-wide, .event-edit-actions { grid-column: 1; }
+    .community-event-heading { flex-direction: column; }
+    .community-signup-form { grid-template-columns: 1fr; }
 }

@@ -570,6 +570,7 @@ module.exports = {
     MINIMUM_DURATION_HOURS,
     MAXIMUM_DURATION_HOURS,
     addBlackoutDate,
+    addDays,
     calculateEstimate,
     createBookingRequest,
     dateWeekday,

@@ -8,10 +8,12 @@ const rateLimit = require('express-rate-limit');
 const session = require('express-session');
 const fs = require('fs').promises;
 const multer = require('multer');
+const nodemailer = require('nodemailer');
 const path = require('path');
 const EmployeeSessionStore = require('./employee-session-store');
 const { pool, initializeDatabase } = require('./db');
 const bookingService = require('./booking-service');
+const communityEventService = require('./community-event-service');
 
 const app = express();
 const port = process.env.PORT || 4005;
@@ -95,6 +97,9 @@ app.engine('handlebars', expresshbs.engine({
     helpers: {
         includes(values, value) {
             return Array.isArray(values) && values.includes(value);
+        },
+        eq(first, second) {
+            return first === second;
         }
     }
 }));
@@ -140,6 +145,84 @@ const bookingSubmitLimiter = rateLimit({
     standardHeaders: 'draft-7',
     legacyHeaders: false
 });
+const communitySignupLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 5,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false
+});
+
+function escapeHtml(value) {
+    return value.replace(/[&<>"']/g, (character) => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+    })[character]);
+}
+
+async function sendCommunitySignupEmail(event, signup) {
+    const host = process.env.SMTP_HOST;
+    const from = process.env.SMTP_FROM;
+    if (!host || !from) {
+        throw new Error('SMTP_HOST and SMTP_FROM must be configured to send confirmation email.');
+    }
+    const port = Number(process.env.SMTP_PORT || 587);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error('SMTP_PORT must be a valid port number.');
+    }
+    const user = process.env.SMTP_USER;
+    const pass = process.env.SMTP_PASSWORD;
+    if (Boolean(user) !== Boolean(pass)) {
+        throw new Error('SMTP_USER and SMTP_PASSWORD must both be configured, or both omitted.');
+    }
+    const transporter = nodemailer.createTransport({
+        host,
+        port,
+        secure: port === 465,
+        ...(user ? { auth: { user, pass } } : {})
+    });
+    const signupLabel = signup.status === 'confirmed' ? 'confirmed' : 'on the waitlist';
+    const startsAt = communityEventService.formatEmailDateTime(event.starts_at);
+    const endsAt = communityEventService.formatEmailDateTime(event.ends_at);
+    const description = event.description
+        ? `<p>${escapeHtml(event.description).replace(/\r?\n/g, '<br>')}</p>`
+        : '';
+    const location = event.location ? `<p><strong>Location:</strong> ${escapeHtml(event.location)}</p>` : '';
+    const closingText = signup.status === 'confirmed'
+        ? 'We look forward to seeing you!'
+        : "We'll contact you if a spot becomes available.";
+
+    await transporter.sendMail({
+        from,
+        to: signup.email,
+        subject: `Your Community Event signup is ${signupLabel}`,
+        text: [
+            `Hi ${signup.name},`,
+            `Your signup for ${event.title} is ${signupLabel}.`,
+            `When: ${startsAt} to ${endsAt}`,
+            event.location ? `Location: ${event.location}` : '',
+            event.description || '',
+            closingText
+        ].filter(Boolean).join('\n\n'),
+        html: `<p>Hi ${escapeHtml(signup.name)},</p>
+            <p>Your signup for <strong>${escapeHtml(event.title)}</strong> is ${signupLabel}.</p>
+            <p><strong>When:</strong> ${startsAt} to ${endsAt}</p>
+            ${location}${description}
+            <p>${closingText}</p>`
+    });
+}
+
+async function renderCommunityEvents(req, res, status = 200, extra = {}) {
+    const events = await communityEventService.getCommunityEvents(pool);
+    res.status(status).render('community-events', {
+        pageTitle: 'Community Events | The Gaming Caravan',
+        csrfToken: createCsrfToken(req),
+        events,
+        ...extra
+    });
+}
 
 function createCsrfToken(req) {
     if (!req.session.csrfToken) {
@@ -371,6 +454,59 @@ app.get('/contact', function (req, res) {
     });
 });
 
+app.get('/community-events', async function (req, res, next) {
+    try {
+        await renderCommunityEvents(req, res, 200, {
+            signupStatus: ['confirmed', 'waitlist'].includes(req.query.status) ? req.query.status : null,
+            signupError: req.query.error === '1' ? 'We could not complete your sign-up. Please try again.' : null
+        });
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.post('/community-events/:id/signup', communitySignupLimiter, verifyCsrfToken, async function (req, res, next) {
+    const { signup, error: validationError } = communityEventService.validateSignup(req.body);
+    if (validationError) {
+        try {
+            await renderCommunityEvents(req, res, 400, { signupError: validationError });
+        } catch (error) {
+            next(error);
+        }
+        return;
+    }
+
+    try {
+        const result = await communityEventService.registerForCommunityEvent(
+            pool,
+            Number(req.params.id),
+            signup
+        );
+        let emailDeliveryFailed = false;
+        try {
+            await sendCommunitySignupEmail(result.event, result.signup);
+        } catch (emailError) {
+            console.error('Community event confirmation email failed:', emailError);
+            emailDeliveryFailed = true;
+        }
+        await renderCommunityEvents(req, res, emailDeliveryFailed ? 502 : 201, {
+            signupStatus: result.signup.status,
+            registeredEventTitle: result.event.title,
+            emailDeliveryFailed
+        });
+    } catch (error) {
+        if (error.statusCode) {
+            try {
+                await renderCommunityEvents(req, res, error.statusCode, { signupError: error.message });
+            } catch (renderError) {
+                next(renderError);
+            }
+            return;
+        }
+        next(error);
+    }
+});
+
 app.get(['/book', '/booking'], async function (req, res, next) {
     try {
         const games = await loadBoardGames();
@@ -565,6 +701,35 @@ app.get('/employee', requireEmployee, async function (req, res, next) {
             pendingBookingCount: bookingCounts.count
         });
     } catch (error) {
+        next(error);
+    }
+});
+
+app.post('/employee/community-events', requireEmployee, verifyCsrfToken, async function (req, res, next) {
+    const { event, error: validationError } = communityEventService.validateEvent(req.body);
+    if (validationError) {
+        res.status(400).render('employee/error', {
+            pageTitle: 'Community event could not be created',
+            message: validationError
+        });
+        return;
+    }
+
+    try {
+        await communityEventService.createCommunityEvent(
+            pool,
+            event,
+            Number(req.session.employee.id)
+        );
+        res.redirect('/employee/events?communityCreated=1#community-events');
+    } catch (error) {
+        if (error.statusCode) {
+            res.status(error.statusCode).render('employee/error', {
+                pageTitle: 'Community event could not be created',
+                message: error.message
+            });
+            return;
+        }
         next(error);
     }
 });
@@ -854,9 +1019,38 @@ app.get('/employee/events', requireEmployee, async function (req, res, next) {
                    DATE_FORMAT(starts_at, '%a, %b %e, %Y at %l:%i %p') AS starts_at_display,
                    DATE_FORMAT(ends_at, '%a, %b %e, %Y at %l:%i %p') AS ends_at_display
             FROM scheduled_events
-            WHERE status <> 'cancelled'
+            WHERE status <> 'cancelled' AND event_type <> 'Community Event'
             ORDER BY starts_at
         `);
+        const [communityEvents] = await pool.query(`
+            SELECT community_events.id, community_events.capacity, community_events.description,
+                   scheduled_events.title, scheduled_events.location,
+                   DATE_FORMAT(scheduled_events.starts_at, '%a, %b %e, %Y at %l:%i %p') AS starts_at_display,
+                   DATE_FORMAT(scheduled_events.ends_at, '%a, %b %e, %Y at %l:%i %p') AS ends_at_display,
+                   SUM(community_event_signups.status = 'confirmed') AS confirmed_count,
+                   SUM(community_event_signups.status = 'waitlist') AS waitlist_count
+            FROM community_events
+            JOIN scheduled_events ON scheduled_events.id = community_events.scheduled_event_id
+            LEFT JOIN community_event_signups
+                ON community_event_signups.community_event_id = community_events.id
+            WHERE scheduled_events.status <> 'cancelled'
+            GROUP BY community_events.id, community_events.capacity, community_events.description,
+                     scheduled_events.title, scheduled_events.location, scheduled_events.starts_at,
+                     scheduled_events.ends_at
+            ORDER BY scheduled_events.starts_at
+        `);
+        const signups = await communityEventService.getCommunityEventSignups(pool);
+        const signupsByEvent = new Map();
+        signups.forEach((signup) => {
+            const eventSignups = signupsByEvent.get(Number(signup.community_event_id)) || [];
+            eventSignups.push(signup);
+            signupsByEvent.set(Number(signup.community_event_id), eventSignups);
+        });
+        communityEvents.forEach((event) => {
+            event.confirmed_count = Number(event.confirmed_count || 0);
+            event.waitlist_count = Number(event.waitlist_count || 0);
+            event.signups = signupsByEvent.get(Number(event.id)) || [];
+        });
         const now = Date.now();
         const upcomingEvents = [];
         const completedEvents = [];
@@ -881,7 +1075,12 @@ app.get('/employee/events', requireEmployee, async function (req, res, next) {
             csrfToken: createCsrfToken(req),
             upcomingEvents,
             completedEvents,
-            notice: req.query.updated === '1' ? 'Event details updated.' : null
+            communityEvents,
+            notice: req.query.communityCreated === '1'
+                ? 'Community event published.'
+                : req.query.updated === '1'
+                    ? 'Event details updated.'
+                    : null
         });
     } catch (error) {
         next(error);

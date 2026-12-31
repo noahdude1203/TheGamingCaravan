@@ -1,0 +1,62 @@
+<main class="page-main">
+    <section class="page-hero content-width">
+        <p class="eyebrow"><span></span> PLAY TOGETHER</p>
+        <h1>Community<br><span>events.</span></h1>
+        <p class="hero-description">Join an upcoming game day hosted by The Gaming Caravan. Sign up to reserve your spot; once an event fills, you can join its waitlist.</p>
+    </section>
+    <section class="community-events-section content-width" aria-label="Upcoming community events">
+        {{#if signupStatus}}
+            <div class="community-signup-notice" role="status">
+                {{#if registeredEventTitle}}<strong>{{registeredEventTitle}}</strong> — {{/if}}
+                {{#if emailDeliveryFailed}}
+                    Your sign-up is {{#if (eq signupStatus "confirmed")}}confirmed{{else}}on the waitlist{{/if}}, but we could not send the confirmation email. Please contact us to confirm your sign-up.
+                {{else if (eq signupStatus "confirmed")}}
+                    Your spot is confirmed. Check your inbox for a confirmation email.
+                {{else}}
+                    You are on the waitlist. Check your inbox for a waitlist confirmation email.
+                {{/if}}
+            </div>
+        {{/if}}
+        {{#if signupError}}<p class="community-signup-error" role="alert">{{signupError}}</p>{{/if}}
+        {{#if events.length}}
+            <div class="community-event-list">
+                {{#each events}}
+                    <article class="community-event-card">
+                        <div class="community-event-heading">
+                            <div>
+                                <p class="eyebrow"><span></span> COMMUNITY EVENT</p>
+                                <h2>{{title}}</h2>
+                            </div>
+                            <span class="community-event-spots">
+                                {{#if spots_remaining}}{{spots_remaining}} spot{{#unless (eq spots_remaining 1)}}s{{/unless}} left{{else}}Waitlist open{{/if}}
+                            </span>
+                        </div>
+                        <div class="event-summary-grid">
+                            <p><strong>When</strong>{{date_display}}<br>{{start_time_display}}–{{end_time_display}} Pacific Time</p>
+                            {{#if location}}<p><strong>Where</strong>{{location}}</p>{{/if}}
+                            <p><strong>Availability</strong>{{confirmed_count}} of {{capacity}} spots reserved{{#if waitlist_count}}<br>{{waitlist_count}} on the waitlist{{/if}}</p>
+                        </div>
+                        {{#if description}}<p class="community-event-description">{{description}}</p>{{/if}}
+                        <form class="community-signup-form" action="/community-events/{{id}}/signup" method="post">
+                            <input type="hidden" name="_csrf" value="{{../csrfToken}}">
+                            <div class="booking-field">
+                                <label for="community-name-{{id}}">Your name</label>
+                                <input id="community-name-{{id}}" name="contact_name" autocomplete="name" maxlength="160" required>
+                            </div>
+                            <div class="booking-field">
+                                <label for="community-email-{{id}}">Email</label>
+                                <input id="community-email-{{id}}" name="contact_email" type="email" autocomplete="email" maxlength="254" required>
+                            </div>
+                            <button class="button button-gold" type="submit">Sign up <span aria-hidden="true">→</span></button>
+                        </form>
+                    </article>
+                {{/each}}
+            </div>
+        {{else}}
+            <div class="employee-empty-state">
+                <h2>No upcoming community events</h2>
+                <p>Check back soon for public game days and other ways to play together.</p>
+            </div>
+        {{/if}}
+    </section>
+</main>

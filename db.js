@@ -94,6 +94,36 @@ async function initializeDatabase() {
     }
 
     await pool.query(`
+        CREATE TABLE IF NOT EXISTS community_events (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            scheduled_event_id INT UNSIGNED NOT NULL UNIQUE,
+            description TEXT NOT NULL,
+            capacity SMALLINT UNSIGNED NOT NULL,
+            created_by INT UNSIGNED NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            CONSTRAINT community_events_schedule
+                FOREIGN KEY (scheduled_event_id) REFERENCES scheduled_events(id),
+            CONSTRAINT community_events_employee
+                FOREIGN KEY (created_by) REFERENCES employees(id)
+        ) ENGINE=InnoDB
+    `);
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS community_event_signups (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            community_event_id INT UNSIGNED NOT NULL,
+            contact_name VARCHAR(160) NOT NULL,
+            contact_email VARCHAR(254) NOT NULL,
+            status VARCHAR(16) NOT NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY community_event_signup_email (community_event_id, contact_email),
+            INDEX community_event_signup_status (community_event_id, status),
+            CONSTRAINT community_event_signups_event
+                FOREIGN KEY (community_event_id) REFERENCES community_events(id)
+        ) ENGINE=InnoDB
+    `);
+
+    await pool.query(`
         CREATE TABLE IF NOT EXISTS booking_calendar_days (
             event_date DATE NOT NULL PRIMARY KEY,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
