@@ -939,6 +939,51 @@ h1 span {
     margin-top: 42px;
 }
 
+.employee-game-card .collection-card-content {
+    display: grid;
+    align-content: start;
+}
+
+.game-edit-button {
+    justify-self: start;
+    margin-top: 18px;
+}
+
+.game-edit-panel {
+    margin-top: 20px;
+    padding-top: 20px;
+    border-top: 1px solid rgb(255 255 255 / 12%);
+}
+
+.game-edit-panel[hidden] {
+    display: none;
+}
+
+.game-edit-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.game-remove-form {
+    margin-top: 18px;
+    padding-top: 18px;
+    border-top: 1px solid rgb(255 255 255 / 9%);
+}
+
+.game-remove-button {
+    border-color: rgb(227 112 93 / 55%);
+    color: #f0a99b;
+    background: transparent;
+}
+
+.game-remove-button:hover,
+.game-remove-button:focus-visible {
+    border-color: #f0a99b;
+    background: #f0a99b;
+    color: #171510;
+}
+
 .employee-section h2 {
     margin: 0 0 18px;
     font-size: 30px;

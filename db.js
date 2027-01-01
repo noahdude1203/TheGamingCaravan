@@ -34,6 +34,7 @@ async function initializeDatabase() {
             genres_json TEXT NULL,
             image_path VARCHAR(255) NULL,
             is_featured BOOLEAN NOT NULL DEFAULT FALSE,
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
                 ON UPDATE CURRENT_TIMESTAMP
@@ -50,7 +51,8 @@ async function initializeDatabase() {
         ['max_play_minutes', 'SMALLINT UNSIGNED NULL'],
         ['complexity_weight', 'DECIMAL(2,1) NULL'],
         ['genres_json', 'TEXT NULL'],
-        ['image_path', 'VARCHAR(255) NULL']
+        ['image_path', 'VARCHAR(255) NULL'],
+        ['is_active', 'BOOLEAN NOT NULL DEFAULT TRUE']
     ];
 
     for (const [columnName, columnDefinition] of newGameColumns) {

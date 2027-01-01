@@ -34,6 +34,7 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     let uploadedImageFile;
     let existingImagePath = '/uploads/games/test.jpg';
     let updatedImagePath;
+    let gameIsActive = true;
     const schemaStatements = [];
 
     database.pool.query = async (sql) => {
@@ -52,8 +53,9 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     };
     database.pool.execute = async () => [{ affectedRows: 0 }, []];
     await initializeDatabase();
-    assert.equal(schemaStatements.filter((sql) => sql.startsWith('ALTER TABLE board_games ADD COLUMN')).length, 8);
+    assert.equal(schemaStatements.filter((sql) => sql.startsWith('ALTER TABLE board_games ADD COLUMN')).length, 9);
     assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS board_games')), /recommended_players/);
+    assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS board_games')), /is_active BOOLEAN NOT NULL DEFAULT TRUE/);
     assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_events')), /price_per_person/);
     assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_event_signups')), /age_ranges_json/);
     assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_event_signups')), /attendees_json/);
@@ -89,9 +91,15 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
                 : [], []];
         }
         if (sql.includes('SELECT id, image_path FROM board_games')) {
-            return [[{ id: 1, image_path: existingImagePath }], []];
+            return [gameIsActive ? [{ id: 1, image_path: existingImagePath }] : [], []];
         }
         if (sql.includes('UPDATE board_games')) {
+            if (sql.includes('SET is_active = FALSE')) {
+                const wasActive = gameIsActive;
+                gameIsActive = false;
+                existingImagePath = null;
+                return [{ affectedRows: wasActive ? 1 : 0 }, []];
+            }
             updatedImagePath = values[9];
             existingImagePath = updatedImagePath;
             return [{ affectedRows: 1 }, []];
@@ -146,7 +154,7 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
             }], []];
         }
         if (sql.includes('FROM board_games')) {
-            return [[{
+            return [gameIsActive ? [{
                 id: 1,
                 title: 'Test Game',
                 description: 'A public game description',
@@ -159,7 +167,7 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
                 genres_json: JSON.stringify(['Strategy', 'Family']),
                 image_path: '/uploads/games/test.jpg',
                 is_featured: 1
-            }], []];
+            }] : [], []];
         }
         return [[], []];
     };
@@ -350,6 +358,14 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     });
     const gamesHtml = await gamesPage.text();
     const gameCsrfToken = gamesHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
+    assert.match(gamesHtml, /class="collection-grid"/);
+    assert.match(gamesHtml, /data-edit-game aria-expanded="false"/);
+    assert.match(gamesHtml, /Save Changes/);
+    assert.match(gamesHtml, /data-cancel-game-edit>Cancel/);
+    assert.match(gamesHtml, /Remove Game/);
+    const employeeGamesScript = await fetch(`${origin}/employee-games.js`);
+    assert.equal(employeeGamesScript.status, 200);
+    assert.match(await employeeGamesScript.text(), /form\.reset\(\)/);
     assert.match(gamesHtml, /Social Deduction/);
     assert.match(gamesHtml, /id="new-game-genre-3" name="genres" type="checkbox" value="Social Deduction"/);
     assert.match(gamesHtml, /value="Strategy" checked/);
@@ -501,4 +517,31 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     assert.match(galleryHtml, /Test Game/);
     assert.match(galleryHtml, /2-6 players - Recommended: 4/);
     assert.match(galleryHtml, /Strategy/);
+
+    const rejectedGameRemoval = await fetch(`${origin}/employee/games/1/delete`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: employeeCookie
+        },
+        body: new URLSearchParams({ _csrf: 'invalid' })
+    });
+    assert.equal(rejectedGameRemoval.status, 403);
+    assert.equal(gameIsActive, true);
+
+    const removedGame = await fetch(`${origin}/employee/games/1/delete`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: employeeCookie
+        },
+        body: new URLSearchParams({ _csrf: gameCsrfToken })
+    });
+    assert.equal(removedGame.status, 302);
+    assert.equal(removedGame.headers.get('location'), '/employee/games?deleted=1');
+    assert.equal(gameIsActive, false);
+    await assert.rejects(fs.access(uploadedImageFile), { code: 'ENOENT' });
+    const updatedGallery = await fetch(`${origin}/gallery`);
+    assert.match(await updatedGallery.text(), /Our game collection will be featured here soon/);
 });

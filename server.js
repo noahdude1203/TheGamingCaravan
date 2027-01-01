@@ -538,6 +538,7 @@ async function loadBoardGames() {
                min_play_minutes, max_play_minutes, complexity_weight, genres_json,
                image_path, is_featured
         FROM board_games
+        WHERE is_active = TRUE
         ORDER BY is_featured DESC, title
     `);
     return games.map((game) => {
@@ -1023,7 +1024,14 @@ app.get('/employee/games', requireEmployee, async function (req, res, next) {
             csrfToken: createCsrfToken(req),
             games,
             genreOptions: GAME_GENRES,
-            notice: req.query.saved === '1' ? 'Game details saved.' : null
+            notice: req.query.saved === '1'
+                ? 'Game details saved.'
+                : req.query.deleted === '1'
+                    ? 'Game removed from the catalogue.'
+                    : null,
+            warning: req.query.imageCleanupFailed === '1'
+                ? 'The game was removed, but its image could not be deleted. Please contact support.'
+                : null
         });
     } catch (error) {
         next(error);
@@ -1105,7 +1113,7 @@ app.post('/employee/games/:id', requireEmployee, handleGameImageUpload, verifyCs
     let newImagePath;
     try {
         const [existingGames] = await pool.execute(
-            'SELECT id, image_path FROM board_games WHERE id = ?',
+            'SELECT id, image_path FROM board_games WHERE id = ? AND is_active = TRUE',
             [gameId]
         );
         if (!existingGames.length) {
@@ -1132,7 +1140,7 @@ app.post('/employee/games/:id', requireEmployee, handleGameImageUpload, verifyCs
              SET title = ?, description = ?, min_players = ?, max_players = ?,
                  recommended_players = ?, min_play_minutes = ?, max_play_minutes = ?,
                  complexity_weight = ?, genres_json = ?, image_path = ?, is_featured = ?
-             WHERE id = ?`,
+             WHERE id = ? AND is_active = TRUE`,
             [
                 game.title,
                 game.description,
@@ -1286,6 +1294,57 @@ app.post('/employee/blackouts/:eventDate/remove', requireEmployee, verifyCsrfTok
             });
             return;
         }
+        next(error);
+    }
+});
+
+app.post('/employee/games/:id/delete', requireEmployee, verifyCsrfToken, async function (req, res, next) {
+    const gameId = Number(req.params.id);
+    if (!Number.isSafeInteger(gameId) || gameId < 1) {
+        res.status(400).render('employee/error', {
+            pageTitle: 'Invalid game | Employee Portal',
+            message: 'The game could not be found.'
+        });
+        return;
+    }
+
+    try {
+        const [games] = await pool.execute(
+            'SELECT id, image_path FROM board_games WHERE id = ? AND is_active = TRUE',
+            [gameId]
+        );
+        if (!games.length) {
+            res.status(404).render('employee/error', {
+                pageTitle: 'Game not found | Employee Portal',
+                message: 'That game could not be found.'
+            });
+            return;
+        }
+
+        const [result] = await pool.execute(
+            'UPDATE board_games SET is_active = FALSE, image_path = NULL WHERE id = ? AND is_active = TRUE',
+            [gameId]
+        );
+        if (!result.affectedRows) {
+            res.status(404).render('employee/error', {
+                pageTitle: 'Game not found | Employee Portal',
+                message: 'That game could not be found.'
+            });
+            return;
+        }
+
+        let imageCleanupFailed = false;
+        if (games[0].image_path) {
+            try {
+                await removeGameImage(games[0].image_path);
+            } catch (error) {
+                console.error('Could not remove a deleted game image:', error);
+                imageCleanupFailed = true;
+            }
+        }
+
+        res.redirect(`/employee/games?deleted=1${imageCleanupFailed ? '&imageCleanupFailed=1' : ''}`);
+    } catch (error) {
         next(error);
     }
 });
