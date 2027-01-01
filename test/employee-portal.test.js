@@ -4,12 +4,24 @@ process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-session-secret-
 
 const assert = require('node:assert/strict');
 const bcrypt = require('bcryptjs');
+const crypto = require('node:crypto');
 const fs = require('node:fs/promises');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const database = require('../db');
 const { initializeDatabase } = database;
-const { app } = require('../server');
+const gameImageDirectory = path.join(os.tmpdir(), `tgc-employee-upload-test-${crypto.randomUUID()}`);
+const legacyImageFile = path.join(
+    __dirname,
+    '..',
+    'public',
+    'uploads',
+    'games',
+    `legacy-${crypto.randomUUID()}.png`
+);
+process.env.GAME_IMAGE_DIRECTORY = gameImageDirectory;
+const { app, migrateLegacyGameImages } = require('../server');
 
 test('employee sign-in protects private pages and allows catalogue updates', async (t) => {
     const sessions = new Map();
@@ -20,6 +32,8 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     let insertedGameValues;
     let insertedImagePath;
     let uploadedImageFile;
+    let existingImagePath = '/uploads/games/test.jpg';
+    let updatedImagePath;
     const schemaStatements = [];
 
     database.pool.query = async (sql) => {
@@ -75,16 +89,19 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
                 : [], []];
         }
         if (sql.includes('SELECT id, image_path FROM board_games')) {
-            return [[{ id: 1, image_path: '/uploads/games/test.jpg' }], []];
+            return [[{ id: 1, image_path: existingImagePath }], []];
         }
         if (sql.includes('UPDATE board_games')) {
-            return [{ affectedRows: 0 }, []];
+            updatedImagePath = values[9];
+            existingImagePath = updatedImagePath;
+            return [{ affectedRows: 1 }, []];
         }
         if (sql.includes('INSERT INTO board_games')) {
             insertedGames += 1;
             insertedGameValues = values;
             insertedImagePath = values[9];
-            uploadedImageFile = path.join(__dirname, '..', 'public', insertedImagePath.slice(1));
+            existingImagePath = insertedImagePath;
+            uploadedImageFile = path.join(gameImageDirectory, path.basename(insertedImagePath));
             return [{ affectedRows: 1, insertId: 2 }, []];
         }
         return [{ affectedRows: 1 }, []];
@@ -157,6 +174,12 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
                 if (error.code !== 'ENOENT') throw error;
             }
         }
+        try {
+            await fs.unlink(legacyImageFile);
+        } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+        }
+        await fs.rm(gameImageDirectory, { recursive: true, force: true });
         await database.pool.end();
     });
     await new Promise((resolve) => server.once('listening', resolve));
@@ -404,6 +427,20 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     assert.equal(insertedGames, 1);
     assert.deepEqual(JSON.parse(insertedGameValues[8]), ['Strategy', 'Family']);
     assert.equal((await fs.readFile(uploadedImageFile)).length > 0, true);
+    const createdImageResponse = await fetch(`${origin}${insertedImagePath}`);
+    assert.equal(createdImageResponse.status, 200);
+    assert.equal(createdImageResponse.headers.get('content-type'), 'image/png');
+    assert.equal((await createdImageResponse.arrayBuffer()).byteLength, (await fs.stat(uploadedImageFile)).size);
+
+    await fs.writeFile(legacyImageFile, Buffer.from('legacy image'));
+    await migrateLegacyGameImages();
+    assert.deepEqual(
+        await fs.readFile(path.join(gameImageDirectory, path.basename(legacyImageFile))),
+        Buffer.from('legacy image')
+    );
+    const legacyImageResponse = await fetch(`${origin}/uploads/games/${path.basename(legacyImageFile)}`);
+    assert.equal(legacyImageResponse.status, 200);
+    assert.equal(await legacyImageResponse.text(), 'legacy image');
 
     const gameUpdateForm = new URLSearchParams({
         _csrf: gameCsrfToken,
@@ -429,6 +466,35 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     });
     assert.equal(unchangedGame.status, 302);
     assert.equal(unchangedGame.headers.get('location'), '/employee/games?saved=1');
+
+    const oldImagePath = insertedImagePath;
+    const oldImageFile = uploadedImageFile;
+    const replacementUpload = new FormData();
+    for (const [key, value] of gameUpdateForm) {
+        replacementUpload.append(key, value);
+    }
+    replacementUpload.set(
+        'image',
+        new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8ioAAAAASUVORK5CYII=', 'base64')], {
+            type: 'image/png'
+        }),
+        'replacement.png'
+    );
+    const replacedGame = await fetch(`${origin}/employee/games/1`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { cookie: employeeCookie },
+        body: replacementUpload
+    });
+    assert.equal(replacedGame.status, 302);
+    assert.notEqual(updatedImagePath, oldImagePath);
+    await assert.rejects(fs.access(oldImageFile), { code: 'ENOENT' });
+    uploadedImageFile = path.join(gameImageDirectory, path.basename(updatedImagePath));
+    assert.equal((await fs.readFile(uploadedImageFile)).length > 0, true);
+    const replacedImageResponse = await fetch(`${origin}${updatedImagePath}`);
+    assert.equal(replacedImageResponse.status, 200);
+    assert.equal(replacedImageResponse.headers.get('content-type'), 'image/png');
+    assert.equal((await replacedImageResponse.arrayBuffer()).byteLength, (await fs.stat(uploadedImageFile)).size);
 
     const galleryPage = await fetch(`${origin}/gallery`);
     const galleryHtml = await galleryPage.text();

@@ -6,6 +6,7 @@ const express = require('express');
 const expresshbs = require('express-handlebars');
 const rateLimit = require('express-rate-limit');
 const session = require('express-session');
+const fsConstants = require('fs').constants;
 const fs = require('fs').promises;
 const multer = require('multer');
 const nodemailer = require('nodemailer');
@@ -21,7 +22,20 @@ let databaseStartupStarted = false;
 let databaseReady = false;
 const sessionCookieName = 'tgc.employee.sid';
 const sessionSecret = process.env.SESSION_SECRET;
-const gameImageDirectory = path.join(__dirname, 'public', 'uploads', 'games');
+const legacyGameImageDirectory = path.resolve(__dirname, 'public', 'uploads', 'games');
+if (process.env.GAME_IMAGE_DIRECTORY && !path.isAbsolute(process.env.GAME_IMAGE_DIRECTORY)) {
+    throw new Error('GAME_IMAGE_DIRECTORY must be an absolute path.');
+}
+if (process.env.NODE_ENV === 'production' && !process.env.GAME_IMAGE_DIRECTORY && !process.env.HOME) {
+    throw new Error('Set GAME_IMAGE_DIRECTORY or provide HOME for persistent image storage in production.');
+}
+const gameImageDirectory = path.resolve(
+    process.env.GAME_IMAGE_DIRECTORY ||
+    (process.env.NODE_ENV === 'production'
+        ? path.join(process.env.HOME, '.thegamingcaravan', 'uploads', 'games')
+        : legacyGameImageDirectory)
+);
+const gameImageDirectories = [...new Set([gameImageDirectory, legacyGameImageDirectory])];
 const gameImageUrlPrefix = '/uploads/games/';
 const publicSiteOrigin = 'https://thegamingcaravan.com';
 const mcpResources = [
@@ -240,6 +254,9 @@ app.post('/mcp', express.json({ limit: '32kb', type: 'application/json' }), asyn
     res.json({ jsonrpc: '2.0', id: request.id, result });
 });
 
+if (gameImageDirectory !== legacyGameImageDirectory) {
+    app.use(gameImageUrlPrefix, express.static(gameImageDirectory));
+}
 app.use(express.static(path.join(__dirname, 'public')));
 app.use((req, res, next) => {
     if (!databaseStartupStarted || databaseReady) {
@@ -565,16 +582,57 @@ async function storeGameImage(file) {
     return `${gameImageUrlPrefix}${filename}`;
 }
 
+async function migrateLegacyGameImages() {
+    if (gameImageDirectory === legacyGameImageDirectory) {
+        return;
+    }
+
+    let entries;
+    try {
+        entries = await fs.readdir(legacyGameImageDirectory, { withFileTypes: true });
+    } catch (error) {
+        if (error.code === 'ENOENT') {
+            return;
+        }
+        throw error;
+    }
+
+    const imageEntries = entries.filter((entry) =>
+        entry.isFile() && /\.(?:jpe?g|png|webp)$/i.test(entry.name)
+    );
+    if (!imageEntries.length) {
+        return;
+    }
+
+    await fs.mkdir(gameImageDirectory, { recursive: true });
+    for (const entry of imageEntries) {
+        try {
+            await fs.copyFile(
+                path.join(legacyGameImageDirectory, entry.name),
+                path.join(gameImageDirectory, entry.name),
+                fsConstants.COPYFILE_EXCL
+            );
+        } catch (error) {
+            if (error.code !== 'EEXIST') {
+                throw error;
+            }
+        }
+    }
+}
+
 async function removeGameImage(imagePath) {
     if (typeof imagePath !== 'string' || !imagePath.startsWith(gameImageUrlPrefix)) {
         return;
     }
 
-    try {
-        await fs.unlink(path.join(gameImageDirectory, path.basename(imagePath)));
-    } catch (error) {
-        if (error.code !== 'ENOENT') {
-            throw error;
+    const filename = path.basename(imagePath);
+    for (const directory of gameImageDirectories) {
+        try {
+            await fs.unlink(path.join(directory, filename));
+        } catch (error) {
+            if (error.code !== 'ENOENT') {
+                throw error;
+            }
         }
     }
 }
@@ -1504,6 +1562,9 @@ function startServer() {
     const server = app.listen(port, function () {
         console.log('== Server is listening on port', port);
     });
+    migrateLegacyGameImages().catch((error) => {
+        console.error('Could not migrate legacy game images to persistent storage:', error);
+    });
     initializeDatabase().then(() => {
         databaseReady = true;
         console.log('== Database initialization is complete');
@@ -1517,4 +1578,4 @@ if (process.env.NODE_ENV !== 'test') {
     startServer();
 }
 
-module.exports = { app, startServer };
+module.exports = { app, startServer, migrateLegacyGameImages };
