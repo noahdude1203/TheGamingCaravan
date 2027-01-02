@@ -1,6 +1,11 @@
 process.env.NODE_ENV = 'test';
 process.env.DATABASE_URL = process.env.DATABASE_URL || 'mysql://test:test@127.0.0.1:3306/test';
 process.env.SESSION_SECRET = process.env.SESSION_SECRET || 'test-session-secret-at-least-32-bytes-long';
+process.env.ACCOUNT_ENCRYPTION_KEY = process.env.ACCOUNT_ENCRYPTION_KEY || 'ab'.repeat(32);
+process.env.SMTP_HOST = process.env.SMTP_HOST || 'smtp.test.invalid';
+process.env.SMTP_FROM = process.env.SMTP_FROM || 'events@thegamingcaravan.com';
+process.env.SMTP_PORT = '587';
+process.env.ACCOUNT_EMAIL_FROM = '';
 
 const assert = require('node:assert/strict');
 const bcrypt = require('bcryptjs');
@@ -9,6 +14,8 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const nodemailer = require('nodemailer');
+const originalCreateTransport = nodemailer.createTransport;
 const database = require('../db');
 const { initializeDatabase } = database;
 const gameImageDirectory = path.join(os.tmpdir(), `tgc-employee-upload-test-${crypto.randomUUID()}`);
@@ -22,6 +29,17 @@ const legacyImageFile = path.join(
 );
 process.env.GAME_IMAGE_DIRECTORY = gameImageDirectory;
 const { app, migrateLegacyGameImages } = require('../server');
+const verificationEmails = [];
+const mailTransportConfigurations = [];
+nodemailer.createTransport = (configuration) => {
+    mailTransportConfigurations.push(configuration);
+    return {
+        async sendMail(message) {
+            verificationEmails.push(message);
+            return { messageId: 'test-message' };
+        }
+    };
+};
 
 test('employee sign-in protects private pages and allows catalogue updates', async (t) => {
     const sessions = new Map();
@@ -35,6 +53,11 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     let existingImagePath = '/uploads/games/test.jpg';
     let updatedImagePath;
     let gameIsActive = true;
+    let eventAllowsThreads = true;
+    let nextDiscussionPostId = 40;
+    const discussionPosts = [];
+    const communityAccounts = new Map();
+    let nextCommunityAccountId = 1;
     const schemaStatements = [];
 
     database.pool.query = async (sql) => {
@@ -57,8 +80,12 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS board_games')), /recommended_players/);
     assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS board_games')), /is_active BOOLEAN NOT NULL DEFAULT TRUE/);
     assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_events')), /price_per_person/);
+    assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_events')), /allow_threads BOOLEAN NOT NULL DEFAULT FALSE/);
     assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_event_signups')), /age_ranges_json/);
     assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_event_signups')), /attendees_json/);
+    assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_event_discussion_posts')), /ON DELETE CASCADE/);
+    assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_accounts')), /encrypted_email TEXT NOT NULL/);
+    assert.match(schemaStatements.find((sql) => sql.includes('CREATE TABLE IF NOT EXISTS community_accounts')), /email_lookup_hash CHAR\(64\) NOT NULL UNIQUE/);
     assert.ok(schemaStatements.includes('ALTER TABLE community_event_signups ADD COLUMN attendees_json TEXT NULL'));
     assert.ok(schemaStatements.includes('ALTER TABLE community_event_signups ADD COLUMN contact_phone VARCHAR(32) NULL'));
 
@@ -79,6 +106,85 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
         if (sql.includes('DELETE FROM employee_sessions')) {
             sessions.delete(values[0]);
             return [{ affectedRows: 1 }, []];
+        }
+        if (sql.includes('INSERT INTO community_accounts')) {
+            if ([...communityAccounts.values()].some((account) => account.email_lookup_hash === values[1])) {
+                const duplicate = new Error('Duplicate account email.');
+                duplicate.code = 'ER_DUP_ENTRY';
+                throw duplicate;
+            }
+            const account = {
+                id: nextCommunityAccountId++,
+                encrypted_email: values[0],
+                email_lookup_hash: values[1],
+                password_hash: values[2],
+                display_name: values[3],
+                age_verified_at: '2027-01-01 00:00:00',
+                email_verified_at: null,
+                email_verification_token_hash: values[4],
+                email_verification_expires_at: '2999-01-01 00:00:00',
+                is_active: true
+            };
+            communityAccounts.set(account.id, account);
+            return [{ affectedRows: 1, insertId: account.id }, []];
+        }
+        if (sql.includes('UPDATE community_accounts') && sql.includes('SET email_verified_at')) {
+            const account = [...communityAccounts.values()].find((entry) =>
+                entry.email_verification_token_hash === values[0] && !entry.email_verified_at
+            );
+            if (account) {
+                account.email_verified_at = '2027-01-01 00:00:00';
+                account.email_verification_token_hash = null;
+                account.email_verification_expires_at = null;
+            }
+            return [{ affectedRows: account ? 1 : 0 }, []];
+        }
+        if (sql.includes('SELECT id, display_name FROM community_accounts') &&
+            sql.includes('email_lookup_hash = ?')) {
+            const account = [...communityAccounts.values()].find((entry) =>
+                entry.email_lookup_hash === values[0] && !entry.email_verified_at && entry.is_active
+            );
+            return [account ? [{ id: account.id, display_name: account.display_name }] : [], []];
+        }
+        if (sql.includes('UPDATE community_accounts') && sql.includes('SET email_verification_token_hash')) {
+            const account = communityAccounts.get(Number(values[1]));
+            if (account && !account.email_verified_at) {
+                account.email_verification_token_hash = values[0];
+                account.email_verification_expires_at = '2999-01-01 00:00:00';
+            }
+            return [{ affectedRows: account && !account.email_verified_at ? 1 : 0 }, []];
+        }
+        if (sql.includes('SELECT id, password_hash, display_name, age_verified_at, email_verified_at')) {
+            const account = [...communityAccounts.values()].find((entry) =>
+                entry.email_lookup_hash === values[0] && entry.is_active
+            );
+            return [account ? [{ ...account }] : [], []];
+        }
+        if (sql.includes('SELECT encrypted_email, display_name, email_verified_at, age_verified_at')) {
+            const account = communityAccounts.get(Number(values[0]));
+            return [account && account.is_active ? [{
+                encrypted_email: account.encrypted_email,
+                display_name: account.display_name,
+                email_verified_at: account.email_verified_at,
+                age_verified_at: account.age_verified_at
+            }] : [], []];
+        }
+        if (sql.includes('SELECT id FROM community_accounts')) {
+            const account = communityAccounts.get(Number(values[0]));
+            return [account && account.is_active && account.email_verified_at && account.age_verified_at
+                ? [{ id: account.id }]
+                : [], []];
+        }
+        if (sql.includes('UPDATE community_accounts SET display_name')) {
+            const account = communityAccounts.get(Number(values[1]));
+            if (account) account.display_name = values[0];
+            return [{ affectedRows: account ? 1 : 0 }, []];
+        }
+        if (sql.includes('SELECT id, display_name') && sql.includes('FROM community_accounts')) {
+            const account = communityAccounts.get(Number(values[0]));
+            return [account && account.is_active && account.email_verified_at && account.age_verified_at
+                ? [{ id: account.id, display_name: account.display_name }]
+                : [], []];
         }
         if (sql.includes('FROM booking_blackouts') ||
             sql.includes('FROM booking_requests') ||
@@ -139,6 +245,7 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
                 location: 'Community hall',
                 capacity: 1,
                 price_per_person: '15.50',
+                allow_threads: eventAllowsThreads ? 1 : 0,
                 schedule_status: 'confirmed',
                 starts_at_input: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString().slice(0, 16),
                 ends_at_input: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000 + 2 * 60 * 60 * 1000).toISOString().slice(0, 16),
@@ -152,6 +259,9 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
                 confirmed_count: 1,
                 waitlist_count: 1
             }], []];
+        }
+        if (sql.includes('FROM community_event_discussion_posts')) {
+            return [[...discussionPosts].sort((first, second) => Number(second.id) - Number(first.id)), []];
         }
         if (sql.includes('FROM board_games')) {
             return [gameIsActive ? [{
@@ -171,6 +281,42 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
         }
         return [[], []];
     };
+    database.pool.getConnection = async () => ({
+        async beginTransaction() {},
+        async commit() {},
+        async rollback() {},
+        release() {},
+        async execute(sql, values) {
+            if (sql.includes('FROM community_events')) {
+                return [[{ id: 3, allow_threads: eventAllowsThreads ? 1 : 0 }], []];
+            }
+            if (sql.includes('FROM community_event_discussion_posts')) {
+                const post = discussionPosts.find((entry) =>
+                    Number(entry.id) === Number(values[0]) &&
+                    Number(entry.community_event_id) === Number(values[1])
+                );
+                return [post ? [{ id: post.id, post_type: post.post_type }] : [], []];
+            }
+            if (sql.includes('FROM board_games')) return [[{ id: values[0] }], []];
+            if (sql.includes('INSERT INTO community_event_discussion_posts')) {
+                const post = {
+                    id: ++nextDiscussionPostId,
+                    community_event_id: values[0],
+                    parent_post_id: values[1],
+                    post_type: values[2],
+                    display_name: values[3],
+                    body: values[4],
+                    game_id: values[5],
+                    genre: values[6],
+                    game_title: values[5] ? 'Test Game' : null,
+                    created_at_display: 'Jan 1, 2027 at 6:00 PM'
+                };
+                discussionPosts.push(post);
+                return [{ insertId: post.id }, []];
+            }
+            throw new Error(`Unexpected discussion query: ${sql}`);
+        }
+    });
 
     const server = app.listen(0, '127.0.0.1');
     t.after(async () => {
@@ -189,6 +335,7 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
         }
         await fs.rm(gameImageDirectory, { recursive: true, force: true });
         await database.pool.end();
+        nodemailer.createTransport = originalCreateTransport;
     });
     await new Promise((resolve) => server.once('listening', resolve));
     const origin = `http://127.0.0.1:${server.address().port}`;
@@ -218,19 +365,50 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     assert.match(communityEventsHtml, /Open game night/);
     assert.match(communityEventsHtml, /Waitlist open/);
     assert.match(communityEventsHtml, /\$15\.50 per person/);
-    assert.match(communityEventsHtml, /name="contact_email"/);
-    assert.match(communityEventsHtml, /name="contact_phone"/);
-    assert.match(communityEventsHtml, /Phone number <span>\(optional\)<\/span>/);
-    assert.match(communityEventsHtml, /name="attendee_name"/);
-    assert.match(communityEventsHtml, /name="attendee_age_range"/);
-    assert.match(communityEventsHtml, /Add person/);
-    assert.match(communityEventsHtml, /Remove person/);
-    const communityCsrfToken = communityEventsHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
+    assert.match(communityEventsHtml, /href="\/community-events\/3"/);
+    assert.doesNotMatch(communityEventsHtml, /name="contact_email"/);
+    const communityCookie = communityEventsPage.headers.get('set-cookie').split(';')[0];
+    const eventDetailPage = await fetch(`${origin}/community-events/3`, {
+        headers: { cookie: communityCookie }
+    });
+    assert.equal(eventDetailPage.status, 200);
+    const eventDetailHtml = await eventDetailPage.text();
+    assert.match(eventDetailHtml, /EVENT DETAILS/);
+    assert.match(eventDetailHtml, /name="contact_email"/);
+    assert.match(eventDetailHtml, /Phone number <span>\(optional\)<\/span>/);
+    assert.match(eventDetailHtml, /name="attendee_name"/);
+    assert.match(eventDetailHtml, /name="attendee_age_range"/);
+    assert.match(eventDetailHtml, /Add person/);
+    assert.match(eventDetailHtml, /Remove person/);
+    assert.match(eventDetailHtml, /Event chat/);
+    assert.match(eventDetailHtml, /class="community-chat-box"/);
+    assert.match(eventDetailHtml, /role="tablist" aria-orientation="vertical" aria-label="Event conversations"/);
+    assert.match(eventDetailHtml, /id="community-chat-tab-main" type="button" role="tab"\s+aria-selected="true"/);
+    assert.match(eventDetailHtml, /Start a player-finder thread/);
+    assert.match(eventDetailHtml, /Sign in with a verified 18\+ account/);
+    const communityEventsScript = await fetch(`${origin}/community-events.js`);
+    assert.equal(communityEventsScript.status, 200);
+    assert.match(await communityEventsScript.text(), /ArrowRight/);
+    const communityCsrfToken = eventDetailHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
+    const rejectedPublicPost = await fetch(`${origin}/community-events/3/discussion`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: communityCookie
+        },
+        body: new URLSearchParams({
+            _csrf: 'invalid',
+            post_type: 'message',
+            display_name: 'Casey',
+            message: 'This should be rejected.'
+        })
+    });
+    assert.equal(rejectedPublicPost.status, 403);
     const incompleteCommunitySignup = await fetch(`${origin}/community-events/3/signup`, {
         method: 'POST',
         headers: {
             'content-type': 'application/x-www-form-urlencoded',
-            cookie: communityEventsPage.headers.get('set-cookie').split(';')[0]
+            cookie: communityCookie
         },
         body: new URLSearchParams([
             ['_csrf', communityCsrfToken],
@@ -242,6 +420,295 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     });
     assert.equal(incompleteCommunitySignup.status, 400);
     assert.match(await incompleteCommunitySignup.text(), /provide a name and age range for each person/);
+
+    const anonymousMessage = await fetch(`${origin}/community-events/3/discussion`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: communityCookie
+        },
+        body: new URLSearchParams({
+            _csrf: communityCsrfToken,
+            post_type: 'message',
+            display_name: 'Unverified visitor',
+            message: 'This must not be published.'
+        })
+    });
+    assert.equal(anonymousMessage.status, 303);
+    assert.equal(anonymousMessage.headers.get('location'), '/account/login');
+    assert.equal(discussionPosts.length, 0);
+
+    const registrationPage = await fetch(`${origin}/account/register`);
+    const registrationCookie = registrationPage.headers.get('set-cookie').split(';')[0];
+    const registrationHtml = await registrationPage.text();
+    assert.match(registrationHtml, /name="date_of_birth"/);
+    assert.match(registrationHtml, /exact date is not stored/);
+    const registrationCsrf = registrationHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
+    const accountEmail = 'community@example.com';
+    const accountPassword = 'a private long passphrase';
+    const rejectedUnderageRegistration = await fetch(`${origin}/account/register`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: registrationCookie
+        },
+        body: new URLSearchParams({
+            _csrf: registrationCsrf,
+            display_name: 'Young Player',
+            email: 'underage@example.com',
+            date_of_birth: '2012-06-01',
+            age_attestation: 'yes',
+            password: accountPassword
+        })
+    });
+    assert.equal(rejectedUnderageRegistration.status, 400);
+    assert.match(await rejectedUnderageRegistration.text(), /at least 18 years old/);
+    assert.equal(communityAccounts.size, 0);
+
+    const registration = await fetch(`${origin}/account/register`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: registrationCookie
+        },
+        body: new URLSearchParams({
+            _csrf: registrationCsrf,
+            display_name: 'Casey Public',
+            email: accountEmail,
+            date_of_birth: '2000-01-01',
+            age_attestation: 'yes',
+            password: accountPassword
+        })
+    });
+    assert.equal(registration.status, 200);
+    assert.match(await registration.text(), /confirmation email will be sent/);
+    assert.equal(verificationEmails.length, 1);
+    assert.equal(verificationEmails[0].to, accountEmail);
+    assert.equal(verificationEmails[0].from, process.env.SMTP_FROM);
+    assert.ok(mailTransportConfigurations.some((configuration) =>
+        configuration.port === 587 && configuration.secure === false && configuration.requireTLS === true
+    ));
+    assert.doesNotMatch(verificationEmails[0].text, new RegExp(accountPassword));
+    const accountRecord = [...communityAccounts.values()][0];
+    assert.doesNotMatch(accountRecord.encrypted_email, new RegExp(accountEmail));
+    assert.notEqual(accountRecord.password_hash, accountPassword);
+    assert.equal(accountRecord.date_of_birth, undefined);
+    assert.equal(accountRecord.email_verified_at, null);
+
+    const duplicateRegistration = await fetch(`${origin}/account/register`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: registrationCookie
+        },
+        body: new URLSearchParams({
+            _csrf: registrationCsrf,
+            display_name: 'Casey Public',
+            email: accountEmail,
+            date_of_birth: '2000-01-01',
+            age_attestation: 'yes',
+            password: accountPassword
+        })
+    });
+    assert.equal(duplicateRegistration.status, 200);
+    assert.match(await duplicateRegistration.text(), /confirmation email will be sent/);
+    assert.equal(verificationEmails.length, 1);
+
+    const oldVerificationToken = verificationEmails[0].text.match(
+        /\/account\/verify\?token=([a-f0-9]{64})/
+    )[1];
+    const resendPage = await fetch(`${origin}/account/verification/resend`, {
+        headers: { cookie: registrationCookie }
+    });
+    const resendHtml = await resendPage.text();
+    const resendCsrf = resendHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
+    const resentConfirmation = await fetch(`${origin}/account/verification/resend`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: registrationCookie
+        },
+        body: new URLSearchParams({ _csrf: resendCsrf, email: accountEmail })
+    });
+    assert.equal(resentConfirmation.status, 200);
+    assert.equal(verificationEmails.length, 2);
+
+    const preVerificationLoginPage = await fetch(`${origin}/account/login`, {
+        headers: { cookie: registrationCookie }
+    });
+    const preVerificationHtml = await preVerificationLoginPage.text();
+    const preVerificationCsrf = preVerificationHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
+    const rejectedUnverifiedLogin = await fetch(`${origin}/account/login`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: registrationCookie
+        },
+        body: new URLSearchParams({
+            _csrf: preVerificationCsrf,
+            email: accountEmail,
+            password: accountPassword
+        })
+    });
+    assert.equal(rejectedUnverifiedLogin.status, 401);
+
+    const verificationToken = verificationEmails[1].text.match(
+        /\/account\/verify\?token=([a-f0-9]{64})/
+    )[1];
+    assert.notEqual(accountRecord.email_verification_token_hash, verificationToken);
+    const verificationPage = await fetch(
+        `${origin}/account/verify?token=${verificationToken}`,
+        { headers: { cookie: registrationCookie } }
+    );
+    const verificationHtml = await verificationPage.text();
+    assert.match(verificationHtml, /Confirm email/);
+    const verificationCsrf = verificationHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
+    const rejectedOldVerificationLink = await fetch(`${origin}/account/verify`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: registrationCookie
+        },
+        body: new URLSearchParams({ _csrf: verificationCsrf, token: oldVerificationToken })
+    });
+    assert.equal(rejectedOldVerificationLink.status, 400);
+    const confirmedEmail = await fetch(`${origin}/account/verify`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: registrationCookie
+        },
+        body: new URLSearchParams({ _csrf: verificationCsrf, token: verificationToken })
+    });
+    assert.equal(confirmedEmail.status, 200);
+    assert.match(await confirmedEmail.text(), /Your email is confirmed/);
+    assert.ok(accountRecord.email_verified_at);
+
+    const accountLoginPage = await fetch(`${origin}/account/login`, {
+        headers: { cookie: registrationCookie }
+    });
+    const accountLoginHtml = await accountLoginPage.text();
+    const accountLoginCsrf = accountLoginHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
+    const accountSignIn = await fetch(`${origin}/account/login`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: registrationCookie
+        },
+        body: new URLSearchParams({
+            _csrf: accountLoginCsrf,
+            email: accountEmail,
+            password: accountPassword
+        })
+    });
+    assert.equal(accountSignIn.status, 302);
+    const accountCookie = accountSignIn.headers.get('set-cookie').split(';')[0];
+    const privateAccount = await fetch(`${origin}/account`, {
+        headers: { cookie: accountCookie }
+    });
+    const privateAccountHtml = await privateAccount.text();
+    assert.equal(privateAccount.status, 200);
+    assert.match(privateAccountHtml, new RegExp(accountEmail));
+    assert.match(privateAccountHtml, /Casey Public/);
+    assert.match(privateAccountHtml, /18\+ verified/);
+    const accountCannotAccessEmployees = await fetch(`${origin}/employee/events`, {
+        redirect: 'manual',
+        headers: { cookie: accountCookie }
+    });
+    assert.equal(accountCannotAccessEmployees.status, 302);
+    assert.equal(accountCannotAccessEmployees.headers.get('location'), '/employee/login');
+
+    const signedInEventPage = await fetch(`${origin}/community-events/3`, {
+        headers: { cookie: accountCookie }
+    });
+    const signedInEventHtml = await signedInEventPage.text();
+    assert.match(signedInEventHtml, /Posting as <strong>Casey Public<\/strong>/);
+    assert.match(signedInEventHtml, /Any Strategy game/);
+    assert.doesNotMatch(signedInEventHtml, new RegExp(accountEmail));
+    const signedInCsrf = signedInEventHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
+    const publicMessage = await fetch(`${origin}/community-events/3/discussion`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: accountCookie
+        },
+        body: new URLSearchParams({
+            _csrf: signedInCsrf,
+            post_type: 'message',
+            display_name: 'Forged Public Name',
+            message: 'Hello <script>not markup</script>'
+        })
+    });
+    assert.equal(publicMessage.status, 303);
+    assert.equal(publicMessage.headers.get('location'), '/community-events/3#community-discussion');
+    assert.equal(discussionPosts[0].display_name, 'Casey Public');
+    const playerThread = await fetch(`${origin}/community-events/3/discussion`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: accountCookie
+        },
+        body: new URLSearchParams({
+            _csrf: signedInCsrf,
+            post_type: 'thread',
+            display_name: 'Morgan',
+            looking_for: 'game:1',
+            message: 'Looking for two more players.'
+        })
+    });
+    assert.equal(playerThread.status, 303);
+    const playerThreadId = nextDiscussionPostId;
+    assert.equal(playerThread.headers.get('location'), `/community-events/3#thread-${playerThreadId}`);
+    const threadReply = await fetch(`${origin}/community-events/3/discussion`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: accountCookie
+        },
+        body: new URLSearchParams({
+            _csrf: signedInCsrf,
+            post_type: 'reply',
+            parent_post_id: String(playerThreadId),
+            display_name: 'Jordan',
+            message: 'I can join!'
+        })
+    });
+    assert.equal(threadReply.status, 303);
+    assert.equal(threadReply.headers.get('location'), `/community-events/3#thread-${playerThreadId}`);
+    const updatedEventPage = await fetch(`${origin}/community-events/3`, {
+        headers: { cookie: accountCookie }
+    });
+    const updatedEventHtml = await updatedEventPage.text();
+    assert.match(updatedEventHtml, new RegExp(`id="thread-${playerThreadId}" type="button" role="tab"`));
+    assert.match(updatedEventHtml, /Hello &lt;script&gt;not markup&lt;\/script&gt;/);
+    assert.match(updatedEventHtml, /Looking for players for Test Game/);
+    assert.match(updatedEventHtml, /I can join!/);
+
+    eventAllowsThreads = false;
+    const rejectedPlayerThread = await fetch(`${origin}/community-events/3/discussion`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: accountCookie
+        },
+        body: new URLSearchParams({
+            _csrf: signedInCsrf,
+            post_type: 'thread',
+            display_name: 'Morgan',
+            looking_for: 'genre:Strategy',
+            message: 'Should not be posted.'
+        })
+    });
+    assert.equal(rejectedPlayerThread.status, 409);
+    assert.match(await rejectedPlayerThread.text(), /threads are disabled for this event/);
+    eventAllowsThreads = true;
+
     const bookingCsrfToken = publicBookingHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
     const availability = await fetch(`${origin}/booking/availability?month=2027-01&duration=3`);
     assert.equal(availability.status, 200);
@@ -296,6 +763,29 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     assert.equal(signIn.status, 302);
     const employeeCookie = signIn.headers.get('set-cookie').split(';')[0];
 
+    const employeeEventPage = await fetch(`${origin}/community-events/3`, {
+        headers: { cookie: employeeCookie }
+    });
+    const employeeEventHtml = await employeeEventPage.text();
+    assert.match(employeeEventHtml, /Posting as <strong>The Gaming Caravan team<\/strong>/);
+    const employeeChatCsrf = employeeEventHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
+    const employeeChatPost = await fetch(`${origin}/community-events/3/discussion`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: {
+            'content-type': 'application/x-www-form-urlencoded',
+            cookie: employeeCookie
+        },
+        body: new URLSearchParams({
+            _csrf: employeeChatCsrf,
+            post_type: 'message',
+            display_name: 'Employee email must not appear',
+            message: 'Staff can join the community conversation.'
+        })
+    });
+    assert.equal(employeeChatPost.status, 303);
+    assert.equal(discussionPosts[discussionPosts.length - 1].display_name, 'The Gaming Caravan team');
+
     const employeeBookings = await fetch(`${origin}/employee/bookings`, {
         headers: { cookie: employeeCookie }
     });
@@ -323,6 +813,8 @@ test('employee sign-in protects private pages and allows catalogue updates', asy
     assert.match(eventsHtml, /Admission per person/);
     assert.match(eventsHtml, /action="\/employee\/community-events\/3\/update" method="post"/);
     assert.match(eventsHtml, /name="price_per_person" type="number"/);
+    assert.match(eventsHtml, /name="allow_threads" type="checkbox" value="1" checked/);
+    assert.match(eventsHtml, /id="community-event-allow-threads" name="allow_threads" type="checkbox" value="1"/);
     assert.match(eventsHtml, /action="\/employee\/community-events\/3\/delete" method="post"/);
     const eventCsrfToken = eventsHtml.match(/name="_csrf" value="([a-f0-9]+)"/)[1];
     const invalidEventUpdate = await fetch(`${origin}/employee/community-events/3/update`, {

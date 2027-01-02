@@ -12,6 +12,7 @@ const multer = require('multer');
 const nodemailer = require('nodemailer');
 const path = require('path');
 const EmployeeSessionStore = require('./employee-session-store');
+const accountService = require('./account-service');
 const { pool, initializeDatabase } = require('./db');
 const bookingService = require('./booking-service');
 const communityEventService = require('./community-event-service');
@@ -22,6 +23,7 @@ let databaseStartupStarted = false;
 let databaseReady = false;
 const sessionCookieName = 'tgc.employee.sid';
 const sessionSecret = process.env.SESSION_SECRET;
+const accountDataEncryptionKey = accountService.getAccountEncryptionKey(process.env.ACCOUNT_ENCRYPTION_KEY);
 const legacyGameImageDirectory = path.resolve(__dirname, 'public', 'uploads', 'games');
 if (process.env.GAME_IMAGE_DIRECTORY && !path.isAbsolute(process.env.GAME_IMAGE_DIRECTORY)) {
     throw new Error('GAME_IMAGE_DIRECTORY must be an absolute path.');
@@ -108,6 +110,11 @@ const gameImageUpload = multer({
 if (!sessionSecret || Buffer.byteLength(sessionSecret) < 32) {
     throw new Error('SESSION_SECRET must be set to a random value of at least 32 bytes.');
 }
+if (!accountDataEncryptionKey) {
+    console.error(
+        'Public account routes are disabled until ACCOUNT_ENCRYPTION_KEY is set to 64 hexadecimal characters.'
+    );
+}
 
 if (process.env.NODE_ENV === 'production') {
     app.set('trust proxy', 1);
@@ -119,6 +126,9 @@ app.use((req, res, next) => {
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'same-origin');
     res.setHeader('Content-Security-Policy', "default-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'self'");
+    if (process.env.NODE_ENV === 'production' && req.secure) {
+        res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
     next();
 });
 
@@ -280,11 +290,48 @@ app.use(session({
         maxAge: 8 * 60 * 60 * 1000
     }
 }));
+app.use('/account', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!accountDataEncryptionKey) {
+        res.status(503).type('text/plain').send(
+            'Public account access is not configured. Set ACCOUNT_ENCRYPTION_KEY and restart the application.'
+        );
+        return;
+    }
+    next();
+});
+app.use((req, res, next) => {
+    if (req.session.account || req.session.employee) {
+        res.setHeader('Cache-Control', 'private, no-store');
+    }
+    res.locals.account = req.session.account
+        ? { displayName: req.session.account.displayName }
+        : null;
+    next();
+});
 
 const dummyPasswordHash = bcrypt.hashSync('not-a-real-employee-password', 12);
 const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 10,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false
+});
+const accountRegistrationLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 5,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false
+});
+const accountLoginLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false
+});
+const accountVerificationLimiter = rateLimit({
+    windowMs: 60 * 60 * 1000,
+    limit: 5,
     standardHeaders: 'draft-7',
     legacyHeaders: false
 });
@@ -297,6 +344,12 @@ const bookingSubmitLimiter = rateLimit({
 const communitySignupLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 5,
+    standardHeaders: 'draft-7',
+    legacyHeaders: false
+});
+const communityDiscussionLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
     standardHeaders: 'draft-7',
     legacyHeaders: false
 });
@@ -330,6 +383,7 @@ async function sendCommunitySignupEmail(event, signup, notification = signup.sta
         host,
         port,
         secure: port === 465,
+        requireTLS: port !== 465,
         ...(user ? { auth: { user, pass } } : {})
     });
     const messages = {
@@ -410,13 +464,87 @@ async function sendCommunitySignupEmail(event, signup, notification = signup.sta
     });
 }
 
-async function renderCommunityEvents(req, res, status = 200, extra = {}) {
+async function sendAccountVerificationEmail(email, displayName, token) {
+    const host = process.env.SMTP_HOST;
+    const from = process.env.ACCOUNT_EMAIL_FROM || process.env.SMTP_FROM;
+    if (!host || !from) {
+        throw new Error('SMTP_HOST and ACCOUNT_EMAIL_FROM or SMTP_FROM must be configured to send account verification email.');
+    }
+    const port = Number(process.env.SMTP_PORT || 587);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new Error('SMTP_PORT must be a valid port number.');
+    }
+    const user = process.env.SMTP_USER;
+    const pass = process.env.SMTP_PASSWORD;
+    if (Boolean(user) !== Boolean(pass)) {
+        throw new Error('SMTP_USER and SMTP_PASSWORD must both be configured, or both omitted.');
+    }
+    const transporter = nodemailer.createTransport({
+        host,
+        port,
+        secure: port === 465,
+        requireTLS: port !== 465,
+        ...(user ? { auth: { user, pass } } : {})
+    });
+    const verificationUrl = `${publicSiteOrigin}/account/verify?token=${encodeURIComponent(token)}`;
+    await transporter.sendMail({
+        from,
+        to: email,
+        subject: 'Confirm your email for The Gaming Caravan',
+        text: [
+            `Hello ${displayName},`,
+            'Confirm your email address to activate your account and join community event chats:',
+            verificationUrl,
+            'This link expires in 24 hours. If you did not request this account, you can ignore this email.'
+        ].join('\n\n'),
+        html: `<p>Hello ${escapeHtml(displayName)},</p>
+            <p>Confirm your email address to activate your account and join community event chats.</p>
+            <p><a href="${escapeHtml(verificationUrl)}">Confirm email address</a></p>
+            <p>This link expires in 24 hours. If you did not request this account, you can ignore this email.</p>`
+    });
+}
+
+async function renderCommunityEvents(req, res, status = 200) {
     const events = await communityEventService.getCommunityEvents(pool);
     res.status(status).render('community-events', {
         pageTitle: 'Community Events | The Gaming Caravan',
-        pageDescription: 'Find upcoming public game days hosted by The Gaming Caravan and reserve a spot.',
+        pageDescription: 'Browse upcoming and in-progress public game days hosted by The Gaming Caravan.',
         csrfToken: createCsrfToken(req),
-        events,
+        events
+    });
+}
+
+async function renderCommunityEventPage(req, res, status = 200, extra = {}) {
+    const eventId = Number(req.params.id);
+    const events = await communityEventService.getCommunityEvents(pool);
+    const event = events.find((candidate) => Number(candidate.id) === eventId);
+    if (!event) {
+        res.status(404).render('404', {
+            pageTitle: 'Community event not found | The Gaming Caravan',
+            pageDescription: 'This community event is no longer available.'
+        });
+        return;
+    }
+
+    const [gameResult, discussion] = await Promise.all([
+        pool.query('SELECT id, title FROM board_games WHERE is_active = TRUE ORDER BY title'),
+        communityEventService.getCommunityEventDiscussion(pool, eventId)
+    ]);
+    res.status(status).render('community-event', {
+        pageTitle: `${event.title} | Community Events | The Gaming Caravan`,
+        pageDescription: `${event.title} on ${event.date_display}. View event details, sign up, chat, and find players.`,
+        csrfToken: createCsrfToken(req),
+        event,
+        games: gameResult[0],
+        genreOptions: GAME_GENRES,
+        messages: discussion.messages,
+        threads: discussion.threads,
+        hasOlderDiscussionPosts: discussion.hasOlderPosts,
+        communityChat: req.session.employee
+            ? { displayName: 'The Gaming Caravan team' }
+            : req.session.account
+                ? { displayName: req.session.account.displayName }
+                : null,
         ...extra
     });
 }
@@ -437,10 +565,9 @@ function verifyCsrfToken(req, res, next) {
         !/^[a-f0-9]{64}$/.test(expectedToken) ||
         !/^[a-f0-9]{64}$/.test(submittedToken) ||
         !crypto.timingSafeEqual(Buffer.from(expectedToken), Buffer.from(submittedToken))) {
-        res.status(403).render('employee/error', {
-            pageTitle: 'Request could not be verified | Employee Portal',
-            message: 'This form expired or could not be verified. Return to the employee portal and try again.'
-        });
+        res.status(403).type('text/plain').send(
+            'This form expired or could not be verified. Reload the page and try again.'
+        );
         return;
     }
 
@@ -456,11 +583,62 @@ function requireEmployee(req, res, next) {
     next();
 }
 
+async function requireCommunityChatIdentity(req, res, next) {
+    if (req.session.employee) {
+        req.communityChatIdentity = { displayName: 'The Gaming Caravan team' };
+        next();
+        return;
+    }
+    const accountId = req.session.account && Number(req.session.account.id);
+    if (!Number.isSafeInteger(accountId) || accountId < 1) {
+        res.redirect(303, '/account/login');
+        return;
+    }
+    try {
+        const [accounts] = await pool.execute(
+            `SELECT id, display_name
+             FROM community_accounts
+             WHERE id = ? AND is_active = TRUE
+               AND age_verified_at IS NOT NULL AND email_verified_at IS NOT NULL
+             LIMIT 1`,
+            [accountId]
+        );
+        const account = accounts[0];
+        if (!account) {
+            delete req.session.account;
+            res.redirect(303, '/account/login');
+            return;
+        }
+        req.communityChatIdentity = { displayName: account.display_name };
+        next();
+    } catch (error) {
+        next(error);
+    }
+}
+
 function renderLogin(req, res, status, error) {
     res.status(status).render('employee/login', {
         pageTitle: 'Employee Login | The Gaming Caravan',
         csrfToken: createCsrfToken(req),
         error
+    });
+}
+
+function renderAccountAccess(res, mode, status = 200, options = {}) {
+    const titles = {
+        login: 'Sign in | The Gaming Caravan',
+        register: 'Create an account | The Gaming Caravan',
+        verify: 'Confirm your email | The Gaming Caravan',
+        verified: 'Email confirmed | The Gaming Caravan',
+        resend: 'Resend confirmation | The Gaming Caravan'
+    };
+    res.status(status).render('account-access', {
+        pageTitle: titles[mode] || 'Account | The Gaming Caravan',
+        mode,
+        csrfToken: options.csrfToken,
+        error: options.error,
+        notice: options.notice,
+        token: options.token
     });
 }
 
@@ -723,10 +901,15 @@ app.get('/terms', function (req, res) {
 
 app.get('/community-events', async function (req, res, next) {
     try {
-        await renderCommunityEvents(req, res, 200, {
-            signupStatus: ['confirmed', 'waitlist'].includes(req.query.status) ? req.query.status : null,
-            signupError: req.query.error === '1' ? 'We could not complete your sign-up. Please try again.' : null
-        });
+        await renderCommunityEvents(req, res);
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.get('/community-events/:id', async function (req, res, next) {
+    try {
+        await renderCommunityEventPage(req, res);
     } catch (error) {
         next(error);
     }
@@ -741,7 +924,7 @@ app.post(
         const { signup, error: validationError } = communityEventService.validateSignup(req.body);
         if (validationError) {
             try {
-                await renderCommunityEvents(req, res, 400, { signupError: validationError });
+                await renderCommunityEventPage(req, res, 400, { signupError: validationError });
             } catch (error) {
                 next(error);
             }
@@ -761,7 +944,7 @@ app.post(
                 console.error('Community event confirmation email failed:', emailError);
                 emailDeliveryFailed = true;
             }
-            await renderCommunityEvents(req, res, emailDeliveryFailed ? 502 : 201, {
+            await renderCommunityEventPage(req, res, emailDeliveryFailed ? 502 : 201, {
                 signupStatus: result.signup.status,
                 registeredEventTitle: result.event.title,
                 registration: {
@@ -776,7 +959,54 @@ app.post(
         } catch (error) {
             if (error.statusCode) {
                 try {
-                    await renderCommunityEvents(req, res, error.statusCode, { signupError: error.message });
+                    await renderCommunityEventPage(req, res, error.statusCode, { signupError: error.message });
+                } catch (renderError) {
+                    next(renderError);
+                }
+                return;
+            }
+            next(error);
+        }
+    }
+);
+
+app.post(
+    '/community-events/:id/discussion',
+    communityDiscussionLimiter,
+    verifyCsrfToken,
+    requireCommunityChatIdentity,
+    async function (req, res, next) {
+        const eventId = Number(req.params.id);
+        try {
+            let gameIds = [];
+            if (req.body && req.body.post_type === 'thread') {
+                const [games] = await pool.query('SELECT id FROM board_games WHERE is_active = TRUE');
+                gameIds = games.map((game) => game.id);
+            }
+            const { post, error: validationError } = communityEventService.validateDiscussionPost(
+                req.body,
+                {
+                    gameIds,
+                    genres: GAME_GENRES,
+                    displayName: req.communityChatIdentity.displayName
+                }
+            );
+            if (validationError) {
+                await renderCommunityEventPage(req, res, 400, { discussionError: validationError });
+                return;
+            }
+
+            const postId = await communityEventService.createCommunityEventDiscussionPost(pool, eventId, post);
+            const anchor = post.postType === 'message'
+                ? 'community-discussion'
+                : `thread-${post.postType === 'reply' ? post.parentPostId : postId}`;
+            res.redirect(303, `/community-events/${eventId}#${anchor}`);
+        } catch (error) {
+            if (error.statusCode) {
+                try {
+                    await renderCommunityEventPage(req, res, error.statusCode, {
+                        discussionError: error.message
+                    });
                 } catch (renderError) {
                     next(renderError);
                 }
@@ -897,6 +1127,335 @@ app.post('/booking', bookingSubmitLimiter, verifyCsrfToken, async function (req,
         }
         next(error);
     }
+});
+
+app.get('/account/register', function (req, res) {
+    if (req.session.account) {
+        res.redirect('/account');
+        return;
+    }
+    renderAccountAccess(res, 'register', 200, { csrfToken: createCsrfToken(req) });
+});
+
+app.post(
+    '/account/register',
+    accountRegistrationLimiter,
+    verifyCsrfToken,
+    async function (req, res, next) {
+        const { account, error } = accountService.validateRegistration(req.body);
+        if (error) {
+            renderAccountAccess(res, 'register', 400, {
+                csrfToken: createCsrfToken(req),
+                error
+            });
+            return;
+        }
+        const token = accountService.createVerificationToken();
+        const protectedEmail = accountService.protectEmail(account.email, accountDataEncryptionKey);
+        try {
+            const passwordHash = await bcrypt.hash(account.password, 12);
+            const [result] = await pool.execute(
+                `INSERT INTO community_accounts
+                    (encrypted_email, email_lookup_hash, password_hash, display_name,
+                     age_verified_at, email_verification_token_hash, email_verification_expires_at)
+                 VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?,
+                         DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 24 HOUR))`,
+                [
+                    protectedEmail.encryptedEmail,
+                    protectedEmail.emailLookupHash,
+                    passwordHash,
+                    account.displayName,
+                    token.tokenHash
+                ]
+            );
+            if (result.affectedRows) {
+                sendAccountVerificationEmail(account.email, account.displayName, token.token).catch((emailError) => {
+                    console.error(
+                        'Account verification email could not be delivered:',
+                        emailError.code || 'SMTP error'
+                    );
+                });
+            }
+            renderAccountAccess(res, 'register', 200, {
+                csrfToken: createCsrfToken(req),
+                notice: 'If an account can be created for that address, a confirmation email will be sent. If it does not arrive, check your inbox or request another link.'
+            });
+        } catch (error) {
+            if (error.code === 'ER_DUP_ENTRY') {
+                renderAccountAccess(res, 'register', 200, {
+                    csrfToken: createCsrfToken(req),
+                    notice: 'If an account can be created for that address, a confirmation email will be sent. If it does not arrive, check your inbox or request another link.'
+                });
+                return;
+            }
+            next(error);
+        }
+    }
+);
+
+app.get('/account/verify', function (req, res) {
+    const token = typeof req.query.token === 'string' ? req.query.token : '';
+    if (!accountService.hashVerificationToken(token)) {
+        renderAccountAccess(res, 'verify', 400, {
+            csrfToken: createCsrfToken(req),
+            error: 'This confirmation link is invalid or expired. Request a new one to continue.'
+        });
+        return;
+    }
+    renderAccountAccess(res, 'verify', 200, {
+        csrfToken: createCsrfToken(req),
+        token
+    });
+});
+
+app.post('/account/verify', accountVerificationLimiter, verifyCsrfToken, async function (req, res, next) {
+    const tokenHash = accountService.hashVerificationToken(req.body.token);
+    if (!tokenHash) {
+        renderAccountAccess(res, 'verify', 400, {
+            csrfToken: createCsrfToken(req),
+            error: 'This confirmation link is invalid or expired. Request a new one to continue.'
+        });
+        return;
+    }
+    try {
+        const [result] = await pool.execute(
+            `UPDATE community_accounts
+             SET email_verified_at = CURRENT_TIMESTAMP,
+                 email_verification_token_hash = NULL,
+                 email_verification_expires_at = NULL
+             WHERE email_verification_token_hash = ?
+               AND email_verification_expires_at > CURRENT_TIMESTAMP
+               AND email_verified_at IS NULL AND is_active = TRUE`,
+            [tokenHash]
+        );
+        if (!result.affectedRows) {
+            renderAccountAccess(res, 'verify', 400, {
+                csrfToken: createCsrfToken(req),
+                error: 'This confirmation link is invalid or expired. Request a new one to continue.'
+            });
+            return;
+        }
+        renderAccountAccess(res, 'verified', 200, {
+            csrfToken: createCsrfToken(req),
+            notice: 'Your email is confirmed. Sign in to continue.'
+        });
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.get('/account/verification/resend', function (req, res) {
+    renderAccountAccess(res, 'resend', 200, { csrfToken: createCsrfToken(req) });
+});
+
+app.post(
+    '/account/verification/resend',
+    accountVerificationLimiter,
+    verifyCsrfToken,
+    async function (req, res, next) {
+        const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+        if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            renderAccountAccess(res, 'resend', 400, {
+                csrfToken: createCsrfToken(req),
+                error: 'Enter a valid email address.'
+            });
+            return;
+        }
+        const protectedEmail = accountService.protectEmail(email, accountDataEncryptionKey);
+        const token = accountService.createVerificationToken();
+        try {
+            const [accounts] = await pool.execute(
+                `SELECT id, display_name FROM community_accounts
+                 WHERE email_lookup_hash = ? AND email_verified_at IS NULL AND is_active = TRUE
+                 LIMIT 1`,
+                [protectedEmail.emailLookupHash]
+            );
+            const account = accounts[0];
+            if (account) {
+                await pool.execute(
+                    `UPDATE community_accounts
+                     SET email_verification_token_hash = ?,
+                         email_verification_expires_at = DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 24 HOUR)
+                     WHERE id = ? AND email_verified_at IS NULL AND is_active = TRUE`,
+                    [token.tokenHash, account.id]
+                );
+                sendAccountVerificationEmail(email, account.display_name, token.token).catch((emailError) => {
+                    console.error(
+                        'Account verification email could not be delivered:',
+                        emailError.code || 'SMTP error'
+                    );
+                });
+            }
+            renderAccountAccess(res, 'resend', 200, {
+                csrfToken: createCsrfToken(req),
+                notice: 'If that address has an unconfirmed account, a new confirmation link will be sent. If it does not arrive, try again later.'
+            });
+        } catch (error) {
+            next(error);
+        }
+    }
+);
+
+app.get('/account/login', function (req, res) {
+    if (req.session.account) {
+        res.redirect('/account');
+        return;
+    }
+    renderAccountAccess(res, 'login', 200, {
+        csrfToken: createCsrfToken(req),
+        notice: req.query.verified === '1' ? 'Your email is confirmed. You can sign in now.' : null
+    });
+});
+
+app.post('/account/login', accountLoginLimiter, verifyCsrfToken, async function (req, res, next) {
+    const email = typeof req.body.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    const password = typeof req.body.password === 'string' ? req.body.password : '';
+    const emailLookupHash = accountService.protectEmail(email, accountDataEncryptionKey).emailLookupHash;
+    try {
+        const [accounts] = await pool.execute(
+            `SELECT id, password_hash, display_name, age_verified_at, email_verified_at
+             FROM community_accounts
+             WHERE email_lookup_hash = ? AND is_active = TRUE LIMIT 1`,
+            [emailLookupHash]
+        );
+        const account = accounts[0];
+        const passwordHash = account ? account.password_hash : dummyPasswordHash;
+        const passwordMatches = await bcrypt.compare(
+            Buffer.byteLength(password, 'utf8') <= 72 ? password : '',
+            passwordHash
+        );
+        if (!account || !passwordMatches || Buffer.byteLength(password, 'utf8') > 72 ||
+            !account.age_verified_at || !account.email_verified_at) {
+            renderAccountAccess(res, 'login', 401, {
+                csrfToken: createCsrfToken(req),
+                error: 'Sign-in failed. Check your credentials and confirm your email before signing in.'
+            });
+            return;
+        }
+        await new Promise((resolve, reject) => {
+            req.session.regenerate((error) => error ? reject(error) : resolve());
+        });
+        req.session.account = {
+            id: account.id,
+            displayName: account.display_name
+        };
+        createCsrfToken(req);
+        await new Promise((resolve, reject) => {
+            req.session.save((error) => error ? reject(error) : resolve());
+        });
+        res.redirect('/account');
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.get('/account', async function (req, res, next) {
+    const accountId = req.session.account && Number(req.session.account.id);
+    if (!Number.isSafeInteger(accountId) || accountId < 1) {
+        res.redirect('/account/login');
+        return;
+    }
+    try {
+        const [accounts] = await pool.execute(
+            `SELECT encrypted_email, display_name, email_verified_at, age_verified_at
+             FROM community_accounts
+             WHERE id = ? AND is_active = TRUE LIMIT 1`,
+            [accountId]
+        );
+        const account = accounts[0];
+        if (!account || !account.email_verified_at || !account.age_verified_at) {
+            delete req.session.account;
+            res.redirect('/account/login');
+            return;
+        }
+        res.render('account-profile', {
+            pageTitle: 'Your account | The Gaming Caravan',
+            csrfToken: createCsrfToken(req),
+            email: accountService.revealEmail(account.encrypted_email, accountDataEncryptionKey),
+            displayName: account.display_name,
+            ageVerified: Boolean(account.age_verified_at),
+            updated: req.query.updated === '1'
+        });
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.post('/account/profile', verifyCsrfToken, async function (req, res, next) {
+    const accountId = req.session.account && Number(req.session.account.id);
+    if (!Number.isSafeInteger(accountId) || accountId < 1) {
+        res.redirect(303, '/account/login');
+        return;
+    }
+    const { displayName, error } = accountService.validateDisplayName(req.body.display_name);
+    if (error) {
+        try {
+            const [accounts] = await pool.execute(
+                `SELECT encrypted_email, display_name, email_verified_at, age_verified_at
+                 FROM community_accounts
+                 WHERE id = ? AND is_active = TRUE LIMIT 1`,
+                [accountId]
+            );
+            const account = accounts[0];
+            if (!account || !account.email_verified_at || !account.age_verified_at) {
+                delete req.session.account;
+                res.redirect(303, '/account/login');
+                return;
+            }
+            res.status(400).render('account-profile', {
+                pageTitle: 'Your account | The Gaming Caravan',
+                csrfToken: createCsrfToken(req),
+                email: accountService.revealEmail(account.encrypted_email, accountDataEncryptionKey),
+                displayName: account.display_name,
+                ageVerified: true,
+                profileError: error
+            });
+        } catch (loadError) {
+            next(loadError);
+        }
+        return;
+    }
+    try {
+        const [accounts] = await pool.execute(
+            `SELECT id FROM community_accounts
+             WHERE id = ? AND is_active = TRUE
+               AND age_verified_at IS NOT NULL AND email_verified_at IS NOT NULL
+             LIMIT 1`,
+            [accountId]
+        );
+        if (!accounts.length) {
+            delete req.session.account;
+            res.redirect(303, '/account/login');
+            return;
+        }
+        await pool.execute(
+            `UPDATE community_accounts SET display_name = ?
+             WHERE id = ?`,
+            [displayName, accountId]
+        );
+        req.session.account.displayName = displayName;
+        await new Promise((resolve, reject) => {
+            req.session.save((saveError) => saveError ? reject(saveError) : resolve());
+        });
+        res.redirect(303, '/account?updated=1');
+    } catch (error) {
+        next(error);
+    }
+});
+
+app.post('/account/logout', verifyCsrfToken, function (req, res, next) {
+    req.session.destroy((error) => {
+        if (error) {
+            next(error);
+            return;
+        }
+        res.clearCookie(sessionCookieName, {
+            httpOnly: true,
+            sameSite: 'strict',
+            secure: process.env.NODE_ENV === 'production'
+        });
+        res.redirect('/');
+    });
 });
 
 app.get('/employee/login', function (req, res) {
@@ -1363,7 +1922,7 @@ app.get('/employee/events', requireEmployee, async function (req, res, next) {
         `);
         const [communityEvents] = await pool.query(`
             SELECT community_events.id, community_events.capacity, community_events.description,
-                   community_events.price_per_person,
+                   community_events.price_per_person, community_events.allow_threads,
                    scheduled_events.title, scheduled_events.location, scheduled_events.status AS schedule_status,
                    DATE_FORMAT(scheduled_events.starts_at, '%Y-%m-%dT%H:%i') AS starts_at_input,
                    DATE_FORMAT(scheduled_events.ends_at, '%Y-%m-%dT%H:%i') AS ends_at_input,
@@ -1379,7 +1938,8 @@ app.get('/employee/events', requireEmployee, async function (req, res, next) {
                 ON community_event_signups.community_event_id = community_events.id
             WHERE scheduled_events.status <> 'cancelled'
             GROUP BY community_events.id, community_events.capacity, community_events.description,
-                     community_events.price_per_person, scheduled_events.title, scheduled_events.location, scheduled_events.starts_at,
+                     community_events.price_per_person, community_events.allow_threads, scheduled_events.title,
+                     scheduled_events.location, scheduled_events.starts_at,
                      scheduled_events.ends_at
             ORDER BY scheduled_events.starts_at
         `);
@@ -1610,7 +2170,7 @@ app.use(function (error, req, res, next) {
         next(error);
         return;
     }
-    res.status(500).render('employee/error', {
+    res.status(500).render('error', {
         pageTitle: 'Something went wrong',
         message: 'The request could not be completed. Please try again later.'
     });

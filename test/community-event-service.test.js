@@ -24,12 +24,18 @@ test('community event validation accepts a future time and midnight end', () => 
     const now = new Date('2027-02-01T20:00:00Z');
     const result = communityEventService.validateEvent({
         ...validEvent,
+        allow_threads: '1',
         ends_at: '2027-02-16T00:00'
     }, now);
 
     assert.equal(result.error, undefined);
     assert.equal(result.event.endsAt, '2027-02-16 00:00:00');
     assert.equal(result.event.endMinutes, 1440);
+    assert.equal(result.event.allowThreads, true);
+    assert.equal(
+        communityEventService.validateEvent(validEvent, now).event.allowThreads,
+        false
+    );
 });
 
 test('community event validation rejects past, reversed, and oversized events', () => {
@@ -73,7 +79,10 @@ test('community event creation uses the shared calendar lock and scheduled-event
         }
     };
     const pool = { async getConnection() { return connection; } };
-    const { event } = communityEventService.validateEvent(validEvent, new Date('2027-02-01T20:00:00Z'));
+    const { event } = communityEventService.validateEvent({
+        ...validEvent,
+        allow_threads: '1'
+    }, new Date('2027-02-01T20:00:00Z'));
 
     assert.equal(await communityEventService.createCommunityEvent(pool, event, 7), 4);
     assert.ok(statements.some(({ sql }) => sql.includes('booking_calendar_days')));
@@ -81,6 +90,160 @@ test('community event creation uses the shared calendar lock and scheduled-event
         sql.includes("VALUES (?, 'Community Event', ?, ?, ?, ?, 'confirmed')") &&
         values[1] === '2027-02-15 18:00:00' &&
         values[2] === '2027-02-15 20:00:00'));
+    assert.ok(statements.some(({ sql, values }) =>
+        sql.includes('allow_threads, created_by') && values[4] === true));
+});
+
+test('community events remain listed for chat until they end', async () => {
+    let query;
+    const pool = {
+        async query(sql, values) {
+            query = { sql, values };
+            return [[
+                {
+                    id: 3,
+                    title: 'In-progress game night',
+                    capacity: 10,
+                    price_per_person: '0',
+                    starts_at: '2000-01-01 18:00',
+                    ends_at: '2999-01-01 20:00'
+                },
+                {
+                    id: 4,
+                    title: 'Upcoming game night',
+                    capacity: 10,
+                    price_per_person: '0',
+                    starts_at: '2999-01-01 18:00',
+                    ends_at: '3000-01-01 20:00'
+                }
+            ], []];
+        }
+    };
+
+    const events = await communityEventService.getCommunityEvents(pool);
+    assert.match(query.sql, /scheduled_events\.ends_at > \?/);
+    assert.equal(events[0].is_started, true);
+    assert.equal(events[1].is_started, false);
+});
+
+test('discussion posts validate display names, message lengths, games, genres, and replies', () => {
+    const message = communityEventService.validateDiscussionPost({
+        post_type: 'message',
+        display_name: '  Casey   Player ',
+        message: ' Hello everyone! '
+    });
+    assert.deepEqual(message.post, {
+        postType: 'message',
+        displayName: 'Casey Player',
+        body: 'Hello everyone!'
+    });
+    assert.ok(communityEventService.validateDiscussionPost({
+        post_type: 'message',
+        display_name: '',
+        message: 'Hello'
+    }).error);
+    assert.ok(communityEventService.validateDiscussionPost({
+        post_type: 'message',
+        display_name: 'Casey',
+        message: 'x'.repeat(1001)
+    }).error);
+    assert.deepEqual(communityEventService.validateDiscussionPost({
+        post_type: 'thread',
+        display_name: 'Morgan',
+        looking_for: 'game:12',
+        message: 'Need one more player.'
+    }, { gameIds: [12] }).post, {
+        postType: 'thread',
+        displayName: 'Morgan',
+        body: 'Need one more player.',
+        gameId: 12
+    });
+    assert.deepEqual(communityEventService.validateDiscussionPost({
+        post_type: 'thread',
+        display_name: 'Morgan',
+        looking_for: 'genre:Strategy',
+        message: 'Any strategy game is good.'
+    }, { genres: ['Strategy'] }).post, {
+        postType: 'thread',
+        displayName: 'Morgan',
+        body: 'Any strategy game is good.',
+        genre: 'Strategy'
+    });
+    assert.ok(communityEventService.validateDiscussionPost({
+        post_type: 'thread',
+        display_name: 'Morgan',
+        looking_for: 'game:12',
+        message: 'Need one more player.'
+    }, { gameIds: [] }).error);
+    assert.equal(communityEventService.validateDiscussionPost({
+        post_type: 'reply',
+        parent_post_id: '20',
+        display_name: 'Jordan',
+        message: 'I can join.'
+    }).post.parentPostId, 20);
+});
+
+test('discussion posts keep replies under player threads and enforce the event toggle', async () => {
+    const insertedPosts = [];
+    let allowThreads = true;
+    let rolledBack = false;
+    const connection = {
+        async beginTransaction() {},
+        async commit() {},
+        async rollback() { rolledBack = true; },
+        release() {},
+        async execute(sql, values) {
+            if (sql.includes('FROM community_events')) {
+                return [[{ id: 3, allow_threads: allowThreads ? 1 : 0 }], []];
+            }
+            if (sql.includes('FROM community_event_discussion_posts')) {
+                const parent = insertedPosts.find((post) => post.id === values[0]);
+                return [parent ? [{ id: parent.id, post_type: parent.post_type }] : [], []];
+            }
+            if (sql.includes('FROM board_games')) return [[{ id: values[0] }], []];
+            if (sql.includes('INSERT INTO community_event_discussion_posts')) {
+                insertedPosts.push({
+                    id: insertedPosts.length + 1,
+                    community_event_id: values[0],
+                    parent_post_id: values[1],
+                    post_type: values[2],
+                    display_name: values[3],
+                    body: values[4],
+                    game_id: values[5],
+                    genre: values[6]
+                });
+                return [{ insertId: insertedPosts.at(-1).id }, []];
+            }
+            throw new Error(`Unexpected query: ${sql}`);
+        }
+    };
+    const pool = { async getConnection() { return connection; } };
+
+    await communityEventService.createCommunityEventDiscussionPost(pool, 3, {
+        postType: 'thread',
+        displayName: 'Morgan',
+        body: 'Need a teammate.',
+        gameId: 12
+    });
+    await communityEventService.createCommunityEventDiscussionPost(pool, 3, {
+        postType: 'reply',
+        displayName: 'Jordan',
+        body: 'I can join.',
+        parentPostId: 1
+    });
+    assert.equal(insertedPosts[1].parent_post_id, 1);
+
+    allowThreads = false;
+    await assert.rejects(
+        communityEventService.createCommunityEventDiscussionPost(pool, 3, {
+            postType: 'thread',
+            displayName: 'Morgan',
+            body: 'Should not be allowed.',
+            genre: 'Strategy'
+        }),
+        { code: 'THREADS_DISABLED' }
+    );
+    assert.equal(rolledBack, true);
 });
 
 test('sign-ups count every attendee toward capacity and put full parties on the waitlist', async () => {
@@ -265,7 +428,8 @@ test('editing an event locks old and new booking dates and notifies waitlist pro
         capacity: '4',
         title: 'Updated game night',
         description: 'Updated details',
-        price_per_person: '15.50'
+        price_per_person: '15.50',
+        allow_threads: '1'
     });
 
     assert.equal(validation.error, undefined);
@@ -278,6 +442,8 @@ test('editing an event locks old and new booking dates and notifies waitlist pro
     assert.deepEqual(result.promotedSignups.map((signup) => signup.email), ['pair@example.com']);
     assert.equal(result.signupsToNotify.length, 2);
     assert.ok(called.some(({ sql }) => sql.includes('UPDATE scheduled_events')));
+    assert.ok(called.some(({ sql, values }) =>
+        sql.includes('allow_threads = ?') && values[3] === true));
 });
 
 test('event edits cannot reduce capacity below confirmed attendance', async () => {

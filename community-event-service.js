@@ -47,6 +47,9 @@ function validateEvent(body, now = new Date()) {
     const startsAt = typeof body.starts_at === 'string' ? body.starts_at : '';
     const endsAt = typeof body.ends_at === 'string' ? body.ends_at : '';
     const capacity = Number(body.capacity);
+    const allowThreads = body.allow_threads === '1' ||
+        body.allow_threads === 'on' ||
+        body.allow_threads === true;
     const pricePerPersonInput = typeof body.price_per_person === 'string'
         ? body.price_per_person.trim()
         : '';
@@ -84,9 +87,56 @@ function validateEvent(body, now = new Date()) {
             startMinutes: minutesFromDateTime(startsAt),
             endMinutes: endsAtIsMidnightNextDay ? 24 * 60 : endsAtMinutes,
             capacity,
-            pricePerPerson
+            pricePerPerson,
+            allowThreads
         }
     };
+}
+
+function validateDiscussionPost(body, options = {}) {
+    body = body || {};
+    const displayName = typeof options.displayName === 'string'
+        ? options.displayName.trim().replace(/\s+/g, ' ')
+        : typeof body.display_name === 'string'
+            ? body.display_name.trim().replace(/\s+/g, ' ')
+            : '';
+    const message = typeof body.message === 'string' ? body.message.trim() : '';
+    const postType = body.post_type;
+
+    if (!displayName || displayName.length > 80) {
+        return { error: 'Enter a display name of 80 characters or fewer.' };
+    }
+    if (!message || message.length > 1000) {
+        return { error: 'Enter a message of 1,000 characters or fewer.' };
+    }
+    if (postType === 'message') {
+        return { post: { postType, displayName, body: message } };
+    }
+    if (postType === 'reply') {
+        const parentPostId = Number(body.parent_post_id);
+        if (!Number.isSafeInteger(parentPostId) || parentPostId < 1) {
+            return { error: 'Choose a valid player-finder thread to reply to.' };
+        }
+        return { post: { postType, displayName, body: message, parentPostId } };
+    }
+    if (postType === 'thread') {
+        const lookingFor = typeof body.looking_for === 'string' ? body.looking_for : '';
+        const gameMatch = /^game:(\d+)$/.exec(lookingFor);
+        if (gameMatch) {
+            const gameId = Number(gameMatch[1]);
+            const availableGameIds = (options.gameIds || []).map(Number);
+            if (!Number.isSafeInteger(gameId) || !availableGameIds.includes(gameId)) {
+                return { error: 'Choose a game currently in the collection.' };
+            }
+            return { post: { postType, displayName, body: message, gameId } };
+        }
+        const genreMatch = /^genre:(.+)$/.exec(lookingFor);
+        if (genreMatch && (options.genres || []).includes(genreMatch[1])) {
+            return { post: { postType, displayName, body: message, genre: genreMatch[1] } };
+        }
+        return { error: 'Choose a game or genre for your player-finder thread.' };
+    }
+    return { error: 'Choose a valid discussion post type.' };
 }
 
 function validateSignup(body) {
@@ -265,9 +315,16 @@ async function createCommunityEvent(pool, event, employeeId) {
         );
         const [result] = await connection.execute(
             `INSERT INTO community_events
-                (scheduled_event_id, description, capacity, price_per_person, created_by)
-             VALUES (?, ?, ?, ?, ?)`,
-            [scheduledResult.insertId, event.description, event.capacity, event.pricePerPerson, employeeId]
+                (scheduled_event_id, description, capacity, price_per_person, allow_threads, created_by)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            [
+                scheduledResult.insertId,
+                event.description,
+                event.capacity,
+                event.pricePerPerson,
+                event.allowThreads,
+                employeeId
+            ]
         );
         await connection.commit();
         transactionStarted = false;
@@ -283,9 +340,10 @@ async function createCommunityEvent(pool, event, employeeId) {
 }
 
 async function getCommunityEvents(pool) {
+    const currentTime = `${currentBusinessDateTime()}:00`;
     const [events] = await pool.query(`
         SELECT community_events.id, community_events.description, community_events.capacity,
-               community_events.price_per_person,
+               community_events.price_per_person, community_events.allow_threads,
                scheduled_events.title, scheduled_events.location,
                DATE_FORMAT(scheduled_events.starts_at, '%Y-%m-%d %H:%i') AS starts_at,
                DATE_FORMAT(scheduled_events.ends_at, '%Y-%m-%d %H:%i') AS ends_at,
@@ -300,21 +358,60 @@ async function getCommunityEvents(pool) {
         JOIN scheduled_events ON scheduled_events.id = community_events.scheduled_event_id
         LEFT JOIN community_event_signups
             ON community_event_signups.community_event_id = community_events.id
-        WHERE scheduled_events.status = 'confirmed' AND scheduled_events.starts_at > ?
+        WHERE scheduled_events.status = 'confirmed' AND scheduled_events.ends_at > ?
         GROUP BY community_events.id, community_events.description, community_events.capacity,
-                 community_events.price_per_person, scheduled_events.title, scheduled_events.location, scheduled_events.starts_at,
+                 community_events.price_per_person, community_events.allow_threads, scheduled_events.title,
+                 scheduled_events.location, scheduled_events.starts_at,
                  scheduled_events.ends_at
         ORDER BY scheduled_events.starts_at
-    `, [`${currentBusinessDateTime()}:00`]);
+    `, [currentTime]);
     return events.map((event) => ({
         ...event,
         confirmed_count: Number(event.confirmed_count || 0),
         waitlist_count: Number(event.waitlist_count || 0),
+        is_started: event.starts_at <= currentTime.slice(0, 16),
         spots_remaining: Math.max(0, Number(event.capacity) - Number(event.confirmed_count || 0)),
         entry_price_display: Number(event.price_per_person) === 0
             ? 'Free'
             : formatMoney(event.price_per_person)
     }));
+}
+
+async function getCommunityEventDiscussion(pool, eventId) {
+    const [rows] = await pool.query(`
+        SELECT post.id, post.parent_post_id, post.post_type, post.display_name, post.body,
+               post.genre, board_games.title AS game_title,
+               DATE_FORMAT(post.created_at, '%b %e, %Y at %l:%i %p') AS created_at_display
+        FROM community_event_discussion_posts AS post
+        LEFT JOIN board_games ON board_games.id = post.game_id
+        WHERE post.community_event_id = ?
+        ORDER BY post.created_at DESC, post.id DESC
+        LIMIT 251
+    `, [eventId]);
+    const hasOlderPosts = rows.length > 250;
+    const orderedPosts = rows.slice(0, 250).reverse().map((post) => ({
+        ...post,
+        replies: [],
+        lookingForDisplay: post.game_title
+            ? `Looking for players for ${post.game_title}`
+            : post.genre
+                ? `Looking for players for ${post.genre}`
+                : null
+    }));
+    const postsById = new Map(orderedPosts.map((post) => [String(post.id), post]));
+    const messages = [];
+    const threads = [];
+    orderedPosts.forEach((post) => {
+        if (post.parent_post_id != null) {
+            const parent = postsById.get(String(post.parent_post_id));
+            if (parent && parent.post_type === 'thread') parent.replies.push(post);
+        } else if (post.post_type === 'thread') {
+            threads.push(post);
+        } else if (post.post_type === 'message') {
+            messages.push(post);
+        }
+    });
+    return { messages, threads, hasOlderPosts };
 }
 
 async function getCommunityEventSignups(pool) {
@@ -356,7 +453,7 @@ async function registerForCommunityEvent(pool, eventId, signup) {
              FROM community_events
              JOIN scheduled_events ON scheduled_events.id = community_events.scheduled_event_id
              WHERE community_events.id = ? AND scheduled_events.status = 'confirmed'
-               AND scheduled_events.starts_at > ?
+               AND scheduled_events.ends_at > ?
              FOR UPDATE`,
             [eventId, `${currentBusinessDateTime()}:00`]
         );
@@ -526,7 +623,8 @@ async function updateCommunityEvent(pool, eventId, event) {
         transactionStarted = true;
         const [events] = await connection.execute(
             `SELECT community_events.id, community_events.description, community_events.capacity,
-                    community_events.price_per_person, scheduled_events.id AS scheduled_event_id,
+                    community_events.price_per_person, community_events.allow_threads,
+                    scheduled_events.id AS scheduled_event_id,
                     scheduled_events.status AS scheduled_status, scheduled_events.title,
                     scheduled_events.location,
                     DATE_FORMAT(scheduled_events.starts_at, '%Y-%m-%d %H:%i') AS starts_at,
@@ -573,7 +671,8 @@ async function updateCommunityEvent(pool, eventId, event) {
             starts_at: event.startsAt.slice(0, 16),
             ends_at: event.endsAt.slice(0, 16),
             capacity: event.capacity,
-            price_per_person: event.pricePerPerson
+            price_per_person: event.pricePerPerson,
+            allow_threads: event.allowThreads
         };
         const changed = current.title !== updated.title ||
             current.description !== updated.description ||
@@ -591,9 +690,9 @@ async function updateCommunityEvent(pool, eventId, event) {
         );
         await connection.execute(
             `UPDATE community_events
-             SET description = ?, capacity = ?, price_per_person = ?
+             SET description = ?, capacity = ?, price_per_person = ?, allow_threads = ?
              WHERE id = ?`,
-            [event.description, event.capacity, event.pricePerPerson, eventId]
+            [event.description, event.capacity, event.pricePerPerson, event.allowThreads, eventId]
         );
 
         const activeEvent = {
@@ -614,6 +713,81 @@ async function updateCommunityEvent(pool, eventId, event) {
         if (transactionStarted) {
             await connection.rollback();
         }
+        throw error;
+    } finally {
+        connection.release();
+    }
+}
+
+async function createCommunityEventDiscussionPost(pool, eventId, post) {
+    if (!Number.isSafeInteger(eventId) || eventId < 1) {
+        throw eventError('INVALID_EVENT', 'Choose a valid event.', 400);
+    }
+    const connection = await pool.getConnection();
+    let transactionStarted = false;
+    try {
+        await connection.beginTransaction();
+        transactionStarted = true;
+        const [events] = await connection.execute(
+            `SELECT community_events.id, community_events.allow_threads
+             FROM community_events
+             JOIN scheduled_events ON scheduled_events.id = community_events.scheduled_event_id
+             WHERE community_events.id = ? AND scheduled_events.status = 'confirmed'
+               AND scheduled_events.starts_at > ?
+             FOR UPDATE`,
+            [eventId, `${currentBusinessDateTime()}:00`]
+        );
+        const event = events[0];
+        if (!event) {
+            throw eventError('EVENT_NOT_FOUND', 'That event is no longer open for discussion.', 404);
+        }
+        if (post.postType !== 'message' && !event.allow_threads) {
+            throw eventError('THREADS_DISABLED', 'Player-finder threads are disabled for this event.', 409);
+        }
+
+        let parentPostId = null;
+        if (post.postType === 'reply') {
+            const [parents] = await connection.execute(
+                `SELECT id, post_type
+                 FROM community_event_discussion_posts
+                 WHERE id = ? AND community_event_id = ?
+                 FOR UPDATE`,
+                [post.parentPostId, eventId]
+            );
+            if (!parents[0] || parents[0].post_type !== 'thread') {
+                throw eventError('THREAD_NOT_FOUND', 'That player-finder thread could not be found.', 404);
+            }
+            parentPostId = post.parentPostId;
+        }
+        if (post.gameId) {
+            const [games] = await connection.execute(
+                'SELECT id FROM board_games WHERE id = ? AND is_active = TRUE',
+                [post.gameId]
+            );
+            if (!games.length) {
+                throw eventError('GAME_NOT_FOUND', 'That game is no longer in the collection.', 400);
+            }
+        }
+
+        const [result] = await connection.execute(
+            `INSERT INTO community_event_discussion_posts
+                (community_event_id, parent_post_id, post_type, display_name, body, game_id, genre)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [
+                eventId,
+                parentPostId,
+                post.postType,
+                post.displayName,
+                post.body,
+                post.gameId || null,
+                post.genre || null
+            ]
+        );
+        await connection.commit();
+        transactionStarted = false;
+        return result.insertId;
+    } catch (error) {
+        if (transactionStarted) await connection.rollback();
         throw error;
     } finally {
         connection.release();
@@ -752,14 +926,17 @@ module.exports = {
     currentBusinessDateTime,
     calculateTotalPrice,
     createCommunityEvent,
+    createCommunityEventDiscussionPost,
     deleteCommunityEvent,
     formatEmailDateTime,
     formatMoney,
+    getCommunityEventDiscussion,
     getCommunityEventSignups,
     getCommunityEvents,
     removeCommunityEventSignup,
     registerForCommunityEvent,
     updateCommunityEvent,
+    validateDiscussionPost,
     validateEvent,
     validateSignup
 };

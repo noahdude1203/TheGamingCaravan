@@ -21,6 +21,22 @@ async function initializeDatabase() {
     `);
 
     await pool.query(`
+        CREATE TABLE IF NOT EXISTS community_accounts (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            encrypted_email TEXT NOT NULL,
+            email_lookup_hash CHAR(64) NOT NULL UNIQUE,
+            password_hash VARCHAR(255) NOT NULL,
+            display_name VARCHAR(80) NOT NULL,
+            age_verified_at TIMESTAMP NULL,
+            email_verified_at TIMESTAMP NULL,
+            email_verification_token_hash CHAR(64) NULL UNIQUE,
+            email_verification_expires_at DATETIME NULL,
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB
+    `);
+
+    await pool.query(`
         CREATE TABLE IF NOT EXISTS board_games (
             id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
             title VARCHAR(160) NOT NULL,
@@ -102,6 +118,7 @@ async function initializeDatabase() {
             description TEXT NOT NULL,
             capacity SMALLINT UNSIGNED NOT NULL,
             price_per_person DECIMAL(10,2) NOT NULL DEFAULT 0,
+            allow_threads BOOLEAN NOT NULL DEFAULT FALSE,
             created_by INT UNSIGNED NOT NULL,
             created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
             CONSTRAINT community_events_schedule
@@ -116,6 +133,11 @@ async function initializeDatabase() {
     if (!communityEventColumnNames.has('price_per_person')) {
         await pool.query(
             'ALTER TABLE community_events ADD COLUMN price_per_person DECIMAL(10,2) NOT NULL DEFAULT 0'
+        );
+    }
+    if (!communityEventColumnNames.has('allow_threads')) {
+        await pool.query(
+            'ALTER TABLE community_events ADD COLUMN allow_threads BOOLEAN NOT NULL DEFAULT FALSE'
         );
     }
 
@@ -151,6 +173,28 @@ async function initializeDatabase() {
             await pool.query(`ALTER TABLE community_event_signups ADD COLUMN ${columnName} ${columnDefinition}`);
         }
     }
+
+    await pool.query(`
+        CREATE TABLE IF NOT EXISTS community_event_discussion_posts (
+            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            community_event_id INT UNSIGNED NOT NULL,
+            parent_post_id BIGINT UNSIGNED NULL,
+            post_type VARCHAR(16) NOT NULL,
+            display_name VARCHAR(80) NOT NULL,
+            body VARCHAR(1000) NOT NULL,
+            game_id INT UNSIGNED NULL,
+            genre VARCHAR(60) NULL,
+            created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            INDEX community_discussion_event_created (community_event_id, created_at, id),
+            INDEX community_discussion_parent_created (parent_post_id, created_at, id),
+            CONSTRAINT community_discussion_event
+                FOREIGN KEY (community_event_id) REFERENCES community_events(id) ON DELETE CASCADE,
+            CONSTRAINT community_discussion_parent
+                FOREIGN KEY (parent_post_id) REFERENCES community_event_discussion_posts(id) ON DELETE CASCADE,
+            CONSTRAINT community_discussion_game
+                FOREIGN KEY (game_id) REFERENCES board_games(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB
+    `);
 
     await pool.query(`
         CREATE TABLE IF NOT EXISTS booking_calendar_days (

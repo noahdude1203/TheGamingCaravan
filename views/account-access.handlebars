@@ -1,0 +1,71 @@
+<main class="page-main">
+    <section class="employee-panel content-width account-panel">
+        <p class="eyebrow"><span></span> COMMUNITY ACCOUNT</p>
+        {{#if (eq mode "register")}}
+            <h1>Create your<br><span>account.</span></h1>
+            <p class="section-copy">A confirmed email and 18+ age verification are required to post in event chats.</p>
+        {{else if (eq mode "verify")}}
+            <h1>Confirm your<br><span>email.</span></h1>
+        {{else if (eq mode "verified")}}
+            <h1>Email<br><span>confirmed.</span></h1>
+        {{else if (eq mode "resend")}}
+            <h1>Resend your<br><span>confirmation.</span></h1>
+        {{else}}
+            <h1>Welcome<br><span>back.</span></h1>
+            <p class="section-copy">Sign in to join public community event chats.</p>
+        {{/if}}
+        {{#if error}}<p class="form-alert" role="alert">{{error}}</p>{{/if}}
+        {{#if notice}}<p class="form-success" role="status">{{notice}}</p>{{/if}}
+
+        {{#if (eq mode "register")}}
+            <form class="employee-form account-form" action="/account/register" method="post">
+                <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                <label for="account-display-name">Display name</label>
+                <input id="account-display-name" name="display_name" type="text" autocomplete="nickname" maxlength="80" required>
+                <label for="account-email">Email</label>
+                <input id="account-email" name="email" type="email" autocomplete="email" maxlength="254" required>
+                <label for="account-date-of-birth">Date of birth</label>
+                <input id="account-date-of-birth" name="date_of_birth" type="date" autocomplete="bday" required>
+                <p class="employee-note">Your date of birth is checked only to verify you are 18 or older; the exact date is not stored. Your email is encrypted in the account database and is never shown in public chats.</p>
+                <label class="checkbox-label">
+                    <input name="age_attestation" type="checkbox" value="yes" required>
+                    I confirm that I am at least 18 and entered my accurate date of birth.
+                </label>
+                <label for="account-new-password">Password</label>
+                <input id="account-new-password" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required>
+                <p class="field-hint">Use at least 12 characters. Passwords are one-way hashed and never stored in readable form.</p>
+                <button class="button button-gold" type="submit">Create account</button>
+            </form>
+            <p class="employee-note">Already registered? <a href="/account/login">Sign in</a>. Need a new email link? <a href="/account/verification/resend">Resend confirmation</a>.</p>
+        {{else if (eq mode "login")}}
+            <form class="employee-form account-form" action="/account/login" method="post">
+                <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                <label for="account-login-email">Email</label>
+                <input id="account-login-email" name="email" type="email" autocomplete="username" maxlength="254" required>
+                <label for="account-login-password">Password</label>
+                <input id="account-login-password" name="password" type="password" autocomplete="current-password" maxlength="128" required>
+                <button class="button button-gold" type="submit">Sign in</button>
+            </form>
+            <p class="employee-note"><a href="/account/register">Create an account</a> · <a href="/account/verification/resend">Resend confirmation email</a></p>
+        {{else if (eq mode "verify")}}
+            {{#if token}}
+                <form class="employee-form account-form" action="/account/verify" method="post">
+                    <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                    <input type="hidden" name="token" value="{{token}}">
+                    <p class="section-copy">Confirm the email address used to create your account. The link can only be used once.</p>
+                    <button class="button button-gold" type="submit">Confirm email</button>
+                </form>
+            {{/if}}
+            <p class="employee-note"><a href="/account/verification/resend">Request a new confirmation link</a></p>
+        {{else if (eq mode "verified")}}
+            <p class="employee-note"><a class="button button-gold" href="/account/login?verified=1">Continue to sign in</a></p>
+        {{else if (eq mode "resend")}}
+            <form class="employee-form account-form" action="/account/verification/resend" method="post">
+                <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                <label for="resend-email">Email</label>
+                <input id="resend-email" name="email" type="email" autocomplete="email" maxlength="254" required>
+                <button class="button button-gold" type="submit">Send confirmation link</button>
+            </form>
+        {{/if}}
+    </section>
+</main>

@@ -55,6 +55,11 @@
             <a href="/gallery">Gallery</a>
             <a href="/community-events">Community Events</a>
             <a href="/contact">Contact</a>
+            {{#if account}}
+                <a href="/account">{{account.displayName}}</a>
+            {{else}}
+                <a href="/account/login">Sign in</a>
+            {{/if}}
             <a class="nav-book" href="/book">Book with us</a>
         </nav>
     </header>

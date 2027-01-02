@@ -2,33 +2,9 @@
     <section class="page-hero content-width">
         <p class="eyebrow"><span></span> PLAY TOGETHER</p>
         <h1>Community<br><span>events.</span></h1>
-        <p class="hero-description">Join an upcoming game day hosted by The Gaming Caravan. Sign up to reserve your spot; once an event fills, you can join its waitlist.</p>
+        <p class="hero-description">Join an upcoming game day hosted by The Gaming Caravan or talk with players at an event in progress. Open an event for its details, sign-up, chat, and player-finder threads.</p>
     </section>
-    <section class="community-events-section content-width" aria-label="Upcoming community events">
-        {{#if signupStatus}}
-            <div class="community-signup-notice" role="status">
-                {{#if registeredEventTitle}}<strong>{{registeredEventTitle}}</strong> — {{/if}}
-                {{#if emailDeliveryFailed}}
-                    Your sign-up is {{#if (eq signupStatus "confirmed")}}confirmed{{else}}on the waitlist{{/if}}, but we could not send the confirmation email. Please contact us to confirm your sign-up.
-                {{else if (eq signupStatus "confirmed")}}
-                    Your spot is confirmed. Check your inbox for a confirmation email.
-                {{else}}
-                    You are on the waitlist. Check your inbox for a waitlist confirmation email.
-                {{/if}}
-                {{#if registration}}
-                    <p>Your group: {{registration.attendeeCount}} attendee(s){{#if registration.ageRangeDisplay}} · Ages: {{registration.ageRangeDisplay}}{{/if}}</p>
-                    {{#if registration.attendees.length}}
-                        <ul class="community-attendee-summary">
-                            {{#each registration.attendees}}
-                                <li>{{name}} · {{ageRangeDisplay}}</li>
-                            {{/each}}
-                        </ul>
-                    {{/if}}
-                    <p>Admission: {{registration.entryPriceDisplay}} per person · Group total: {{registration.totalPriceDisplay}}</p>
-                {{/if}}
-            </div>
-        {{/if}}
-        {{#if signupError}}<p class="community-signup-error" role="alert">{{signupError}}</p>{{/if}}
+    <section class="community-events-section content-width" aria-label="Upcoming and in-progress community events">
         {{#if events.length}}
             <div class="community-event-list">
                 {{#each events}}
@@ -36,10 +12,10 @@
                         <div class="community-event-heading">
                             <div>
                                 <p class="eyebrow"><span></span> COMMUNITY EVENT</p>
-                                <h2>{{title}}</h2>
+                                <h2><a class="community-event-title-link" href="/community-events/{{id}}">{{title}}</a></h2>
                             </div>
                             <span class="community-event-spots">
-                                {{#if spots_remaining}}{{spots_remaining}} spot{{#unless (eq spots_remaining 1)}}s{{/unless}} left{{else}}Waitlist open{{/if}}
+                                {{#if is_started}}In progress{{else}}{{#if spots_remaining}}{{spots_remaining}} spot{{#unless (eq spots_remaining 1)}}s{{/unless}} left{{else}}Waitlist open{{/if}}{{/if}}
                             </span>
                         </div>
                         <div class="event-summary-grid">
@@ -47,63 +23,10 @@
                             {{#if location}}<p><strong>Where</strong>{{location}}</p>{{/if}}
                             <p><strong>Admission</strong>{{entry_price_display}} per person</p>
                             <p><strong>Availability</strong>{{confirmed_count}} of {{capacity}} people reserved{{#if waitlist_count}}<br>{{waitlist_count}} people on the waitlist{{/if}}</p>
+                            {{#if allow_threads}}<p><strong>Player finder</strong>Threads are open</p>{{/if}}
                         </div>
                         {{#if description}}<p class="community-event-description">{{description}}</p>{{/if}}
-                        <form class="community-signup-form" action="/community-events/{{id}}/signup" method="post"
-                              data-community-signup-form data-event-id="{{id}}" data-price-per-person="{{price_per_person}}" data-capacity="{{capacity}}">
-                            <input type="hidden" name="_csrf" value="{{../csrfToken}}">
-                            <div class="community-contact-fields">
-                                <div class="booking-field">
-                                    <label for="community-email-{{id}}">Contact email</label>
-                                    <input id="community-email-{{id}}" name="contact_email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required>
-                                </div>
-                                <div class="booking-field">
-                                    <label for="community-phone-{{id}}">Phone number <span>(optional)</span></label>
-                                    <input id="community-phone-{{id}}" name="contact_phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="32" placeholder="(555) 555-5555">
-                                </div>
-                            </div>
-                            <fieldset class="community-attendees">
-                                <legend>Who is attending?</legend>
-                                <p class="field-hint">Add everyone attending. The first attendee's name will be used as the sign-up contact; confirmation goes to the contact email above.</p>
-                                <div class="community-attendee-list" data-attendee-list>
-                                    <div class="community-attendee-row" data-attendee-row>
-                                        <label for="community-attendee-name-{{id}}-1">Name
-                                            <input id="community-attendee-name-{{id}}-1" name="attendee_name" type="text" autocomplete="name" maxlength="160" required>
-                                        </label>
-                                        <label for="community-attendee-age-{{id}}-1">Age range
-                                            <select id="community-attendee-age-{{id}}-1" name="attendee_age_range" required>
-                                                <option value="">Choose an age range</option>
-                                                <option value="under_13">Under 13</option>
-                                                <option value="13_to_17">13–17</option>
-                                                <option value="18_plus">18+</option>
-                                            </select>
-                                        </label>
-                                        <button class="button button-outline community-remove-attendee" type="button" data-remove-attendee aria-label="Remove person 1" hidden>Remove person</button>
-                                    </div>
-                                </div>
-                                <button class="button button-outline community-add-attendee" type="button" data-add-attendee>Add person <span aria-hidden="true">+</span></button>
-                                <span class="field-hint">Select an age range only; do not enter birth dates or exact ages.</span>
-                            </fieldset>
-                            <template data-attendee-template>
-                                <div class="community-attendee-row" data-attendee-row>
-                                    <label>Name
-                                        <input name="attendee_name" type="text" maxlength="160" required>
-                                    </label>
-                                    <label>Age range
-                                        <select name="attendee_age_range" required>
-                                            <option value="">Choose an age range</option>
-                                            <option value="under_13">Under 13</option>
-                                            <option value="13_to_17">13–17</option>
-                                            <option value="18_plus">18+</option>
-                                        </select>
-                                    </label>
-                                    <button class="button button-outline community-remove-attendee" type="button" data-remove-attendee>Remove person</button>
-                                </div>
-                            </template>
-                            <p class="community-signup-summary" data-signup-summary aria-live="polite">Add each attendee to review your group size and total admission.</p>
-                            <p class="field-hint">If your full group does not fit, the whole group will be waitlisted. Payment is not collected on this website.</p>
-                            <button class="button button-gold" type="submit">Review and sign up <span aria-hidden="true">→</span></button>
-                        </form>
+                        <a class="button button-gold community-event-open-link" href="/community-events/{{id}}">{{#if is_started}}Event details &amp; chat{{else}}Event details, sign-up &amp; chat{{/if}} <span aria-hidden="true">→</span></a>
                     </article>
                 {{/each}}
             </div>
@@ -115,4 +38,3 @@
         {{/if}}
     </section>
 </main>
-<script src="/community-events.js" defer></script>

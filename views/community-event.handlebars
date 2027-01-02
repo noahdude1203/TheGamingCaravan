@@ -1,0 +1,280 @@
+<main class="page-main">
+    <section class="page-hero content-width community-event-hero">
+        <p class="eyebrow"><span></span> COMMUNITY EVENT</p>
+        <h1>{{event.title}}</h1>
+        <p class="hero-description">{{event.date_display}} · {{event.start_time_display}}–{{event.end_time_display}} Pacific Time{{#if event.location}} · {{event.location}}{{/if}}</p>
+        <a class="text-link" href="/community-events">← All community events</a>
+    </section>
+
+    <section class="community-event-detail content-width">
+        {{#if signupStatus}}
+            <div class="community-signup-notice" role="status">
+                {{#if registeredEventTitle}}<strong>{{registeredEventTitle}}</strong> — {{/if}}
+                {{#if emailDeliveryFailed}}
+                    Your sign-up is {{#if (eq signupStatus "confirmed")}}confirmed{{else}}on the waitlist{{/if}}, but we could not send the confirmation email. Please contact us to confirm your sign-up.
+                {{else if (eq signupStatus "confirmed")}}
+                    Your spot is confirmed. Check your inbox for a confirmation email.
+                {{else}}
+                    You are on the waitlist. Check your inbox for a waitlist confirmation email.
+                {{/if}}
+                {{#if registration}}
+                    <p>Your group: {{registration.attendeeCount}} attendee(s){{#if registration.ageRangeDisplay}} · Ages: {{registration.ageRangeDisplay}}{{/if}}</p>
+                    {{#if registration.attendees.length}}
+                        <ul class="community-attendee-summary">
+                            {{#each registration.attendees}}
+                                <li>{{name}} · {{ageRangeDisplay}}</li>
+                            {{/each}}
+                        </ul>
+                    {{/if}}
+                    <p>Admission: {{registration.entryPriceDisplay}} per person · Group total: {{registration.totalPriceDisplay}}</p>
+                {{/if}}
+            </div>
+        {{/if}}
+        {{#if signupError}}<p class="community-signup-error" role="alert">{{signupError}}</p>{{/if}}
+        {{#if discussionError}}<p class="community-signup-error" role="alert">{{discussionError}}</p>{{/if}}
+
+        <article class="community-event-card community-event-information">
+            <div class="community-event-heading">
+                <div>
+                    <p class="eyebrow"><span></span> EVENT DETAILS</p>
+                    <h2>{{event.title}}</h2>
+                </div>
+                <span class="community-event-spots">
+                    {{#if event.is_started}}In progress{{else}}{{#if event.spots_remaining}}{{event.spots_remaining}} spot{{#unless (eq event.spots_remaining 1)}}s{{/unless}} left{{else}}Waitlist open{{/if}}{{/if}}
+                </span>
+            </div>
+            <div class="event-summary-grid">
+                <p><strong>When</strong>{{event.date_display}}<br>{{event.start_time_display}}–{{event.end_time_display}} Pacific Time</p>
+                {{#if event.location}}<p><strong>Where</strong>{{event.location}}</p>{{/if}}
+                <p><strong>Admission</strong>{{event.entry_price_display}} per person</p>
+                <p><strong>Availability</strong>{{event.confirmed_count}} of {{event.capacity}} people reserved{{#if event.waitlist_count}}<br>{{event.waitlist_count}} people on the waitlist{{/if}}</p>
+            </div>
+            {{#if event.description}}<p class="community-event-description">{{event.description}}</p>{{/if}}
+        </article>
+
+        <section class="community-event-subsection" id="event-signup" aria-labelledby="event-signup-heading">
+            <p class="eyebrow"><span></span> SAVE YOUR SPOT</p>
+            <h2 id="event-signup-heading">Sign up for<br><span>{{event.title}}.</span></h2>
+            {{#unless event.is_started}}
+            <form class="community-signup-form" action="/community-events/{{event.id}}/signup" method="post"
+                  data-community-signup-form data-event-id="{{event.id}}" data-price-per-person="{{event.price_per_person}}" data-capacity="{{event.capacity}}">
+                <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                <div class="community-contact-fields">
+                    <div class="booking-field">
+                        <label for="community-email-{{event.id}}">Contact email</label>
+                        <input id="community-email-{{event.id}}" name="contact_email" type="email" autocomplete="email" maxlength="254" placeholder="you@example.com" required>
+                    </div>
+                    <div class="booking-field">
+                        <label for="community-phone-{{event.id}}">Phone number <span>(optional)</span></label>
+                        <input id="community-phone-{{event.id}}" name="contact_phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="32" placeholder="(555) 555-5555">
+                    </div>
+                </div>
+                <fieldset class="community-attendees">
+                    <legend>Who is attending?</legend>
+                    <p class="field-hint">Add everyone attending. The first attendee's name will be used as the sign-up contact; confirmation goes to the contact email above.</p>
+                    <div class="community-attendee-list" data-attendee-list>
+                        <div class="community-attendee-row" data-attendee-row>
+                            <label for="community-attendee-name-{{event.id}}-1">Name
+                                <input id="community-attendee-name-{{event.id}}-1" name="attendee_name" type="text" autocomplete="name" maxlength="160" required>
+                            </label>
+                            <label for="community-attendee-age-{{event.id}}-1">Age range
+                                <select id="community-attendee-age-{{event.id}}-1" name="attendee_age_range" required>
+                                    <option value="">Choose an age range</option>
+                                    <option value="under_13">Under 13</option>
+                                    <option value="13_to_17">13–17</option>
+                                    <option value="18_plus">18+</option>
+                                </select>
+                            </label>
+                            <button class="button button-outline community-remove-attendee" type="button" data-remove-attendee aria-label="Remove person 1" hidden>Remove person</button>
+                        </div>
+                    </div>
+                    <button class="button button-outline community-add-attendee" type="button" data-add-attendee>Add person <span aria-hidden="true">+</span></button>
+                    <span class="field-hint">Select an age range only; do not enter birth dates or exact ages.</span>
+                </fieldset>
+                <template data-attendee-template>
+                    <div class="community-attendee-row" data-attendee-row>
+                        <label>Name
+                            <input name="attendee_name" type="text" maxlength="160" required>
+                        </label>
+                        <label>Age range
+                            <select name="attendee_age_range" required>
+                                <option value="">Choose an age range</option>
+                                <option value="under_13">Under 13</option>
+                                <option value="13_to_17">13–17</option>
+                                <option value="18_plus">18+</option>
+                            </select>
+                        </label>
+                        <button class="button button-outline community-remove-attendee" type="button" data-remove-attendee>Remove person</button>
+                    </div>
+                </template>
+                <p class="community-signup-summary" data-signup-summary aria-live="polite">Add each attendee to review your group size and total admission.</p>
+                <p class="field-hint">If your full group does not fit, the whole group will be waitlisted. Payment is not collected on this website.</p>
+                <button class="button button-gold" type="submit">Review and sign up <span aria-hidden="true">→</span></button>
+            </form>
+            {{else}}
+                <p class="empty-state">Sign-ups have closed because this event has started.</p>
+            {{/unless}}
+        </section>
+
+        <section class="community-event-subsection" id="community-discussion" aria-labelledby="community-discussion-heading">
+            <p class="eyebrow"><span></span> PUBLIC CONVERSATION</p>
+            <h2 id="community-discussion-heading">Event chat.</h2>
+            <p class="community-discussion-guidance">Posts are public and use a display name. Do not share your email, phone number, or other private information.</p>
+            {{#if hasOlderDiscussionPosts}}<p class="field-hint">Showing the 250 most recent discussion posts.</p>{{/if}}
+            <div class="community-chat-box" data-community-chat>
+                <div class="community-chat-sidebar" role="tablist" aria-orientation="vertical" aria-label="Event conversations" data-chat-tabs>
+                    <button class="community-chat-tab" id="community-chat-tab-main" type="button" role="tab"
+                            aria-selected="true" aria-controls="community-chat-panel-main" tabindex="0"
+                            data-chat-tab="community-chat-panel-main">
+                        <span>Event chat</span><small>{{messages.length}} {{#if (eq messages.length 1)}}message{{else}}messages{{/if}}</small>
+                    </button>
+                    {{#if threads.length}}<p class="community-chat-sidebar-label">PLAYER THREADS</p>{{/if}}
+                    {{#each threads}}
+                        <button class="community-chat-tab" id="thread-{{id}}" type="button" role="tab"
+                                aria-selected="false" aria-controls="thread-panel-{{id}}" tabindex="-1"
+                                data-chat-tab="thread-panel-{{id}}">
+                            <span>{{lookingForDisplay}}</span>
+                            <small>{{display_name}} · {{replies.length}} {{#if (eq replies.length 1)}}reply{{else}}replies{{/if}}</small>
+                        </button>
+                    {{/each}}
+                    {{#if event.allow_threads}}
+                        <button class="community-chat-tab community-chat-new-thread" id="new-thread-tab" type="button" role="tab"
+                                aria-selected="false" aria-controls="new-thread-panel" tabindex="-1"
+                                data-chat-tab="new-thread-panel">+ Start a player-finder thread</button>
+                    {{else}}
+                        <p class="community-chat-disabled">Player-finder threads are turned off for this event.</p>
+                    {{/if}}
+                </div>
+
+                <div class="community-chat-main">
+                    <section class="community-chat-panel" id="community-chat-panel-main" role="tabpanel"
+                             aria-labelledby="community-chat-tab-main" tabindex="0" data-chat-panel>
+                        <header class="community-chat-panel-heading">
+                            <h3>Event chat</h3>
+                            <p>Public conversation for everyone attending.</p>
+                        </header>
+                        <div class="community-chat-scroll" data-chat-scroll>
+                            {{#if messages.length}}
+                                {{#each messages}}
+                                    <article class="community-chat-message">
+                                        <p class="community-post-meta"><strong>{{display_name}}</strong> · {{created_at_display}}</p>
+                                        <p class="community-post-body">{{body}}</p>
+                                    </article>
+                                {{/each}}
+                            {{else}}
+                                <p class="empty-state">No messages yet. Start the conversation.</p>
+                            {{/if}}
+                        </div>
+                        {{#if communityChat}}
+                            <form class="community-chat-composer" action="/community-events/{{event.id}}/discussion" method="post">
+                                <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                                <input type="hidden" name="post_type" value="message">
+                                <p class="community-chat-posting-as">Posting as <strong>{{communityChat.displayName}}</strong></p>
+                                <label for="event-chat-message">Message
+                                    <textarea id="event-chat-message" name="message" maxlength="1000" rows="2" required></textarea>
+                                </label>
+                                <button class="button button-gold" type="submit">Send</button>
+                            </form>
+                        {{else}}
+                            <div class="community-chat-auth">
+                                <p>Sign in with a verified 18+ account to join the conversation.</p>
+                                <a class="button button-gold" href="/account/login">Sign in</a>
+                                <a class="button button-outline" href="/account/register">Create account</a>
+                            </div>
+                        {{/if}}
+                    </section>
+
+                    {{#each threads}}
+                        <section class="community-chat-panel" id="thread-panel-{{id}}" role="tabpanel"
+                                 aria-labelledby="thread-{{id}}" tabindex="0" data-chat-panel hidden>
+                            <header class="community-chat-panel-heading">
+                                <h3>{{lookingForDisplay}}</h3>
+                                <p>Started by <strong>{{display_name}}</strong> · {{created_at_display}}</p>
+                            </header>
+                            <div class="community-chat-scroll" data-chat-scroll>
+                                <article class="community-chat-message community-chat-thread-origin">
+                                    <p class="community-post-body">{{body}}</p>
+                                </article>
+                                {{#if replies.length}}
+                                    {{#each replies}}
+                                        <article class="community-chat-message">
+                                            <p class="community-post-meta"><strong>{{display_name}}</strong> · {{created_at_display}}</p>
+                                            <p class="community-post-body">{{body}}</p>
+                                        </article>
+                                    {{/each}}
+                                {{else}}
+                                    <p class="empty-state">No replies yet. Be the first to join in.</p>
+                                {{/if}}
+                            </div>
+                            {{#if ../event.allow_threads}}
+                                {{#if ../communityChat}}
+                                    <form class="community-chat-composer" action="/community-events/{{../event.id}}/discussion" method="post">
+                                        <input type="hidden" name="_csrf" value="{{../csrfToken}}">
+                                        <input type="hidden" name="post_type" value="reply">
+                                        <input type="hidden" name="parent_post_id" value="{{id}}">
+                                        <p class="community-chat-posting-as">Replying as <strong>{{../communityChat.displayName}}</strong></p>
+                                        <label for="thread-reply-message-{{id}}">Reply
+                                            <textarea id="thread-reply-message-{{id}}" name="message" maxlength="1000" rows="2" required></textarea>
+                                        </label>
+                                        <button class="button button-gold" type="submit">Reply</button>
+                                    </form>
+                                {{else}}
+                                    <div class="community-chat-auth">
+                                        <p>Sign in with a verified 18+ account to reply.</p>
+                                        <a class="button button-gold" href="/account/login">Sign in</a>
+                                        <a class="button button-outline" href="/account/register">Create account</a>
+                                    </div>
+                                {{/if}}
+                            {{else}}
+                                <p class="community-chat-closed">Replies are disabled for this event.</p>
+                            {{/if}}
+                        </section>
+                    {{/each}}
+
+                    {{#if event.allow_threads}}
+                        <section class="community-chat-panel" id="new-thread-panel" role="tabpanel"
+                                 aria-labelledby="new-thread-tab" tabindex="0" data-chat-panel hidden>
+                            <header class="community-chat-panel-heading">
+                                <h3>Find players</h3>
+                                <p>Start a game-or-genre thread for this event.</p>
+                            </header>
+                            {{#if communityChat}}
+                                <form class="community-chat-create-form" action="/community-events/{{event.id}}/discussion" method="post">
+                                    <input type="hidden" name="_csrf" value="{{csrfToken}}">
+                                    <input type="hidden" name="post_type" value="thread">
+                                    <p class="community-chat-posting-as">Creating thread as <strong>{{communityChat.displayName}}</strong></p>
+                                    <div class="booking-field">
+                                        <label for="player-thread-game">Game or genre</label>
+                                        <select id="player-thread-game" name="looking_for" required>
+                                            <option value="">Choose a game or genre</option>
+                                            {{#if games.length}}
+                                                <optgroup label="Games in the collection">
+                                                    {{#each games}}<option value="game:{{id}}">{{title}}</option>{{/each}}
+                                                </optgroup>
+                                            {{/if}}
+                                            <optgroup label="Genres">
+                                                {{#each genreOptions}}<option value="genre:{{this}}">Any {{this}} game</option>{{/each}}
+                                            </optgroup>
+                                        </select>
+                                    </div>
+                                    <div class="booking-field">
+                                        <label for="player-thread-message">What are you looking for?</label>
+                                        <textarea id="player-thread-message" name="message" maxlength="1000" rows="3" placeholder="Share the number of players or anything people should know." required></textarea>
+                                    </div>
+                                    <button class="button button-gold" type="submit">Create thread</button>
+                                </form>
+                            {{else}}
+                                <div class="community-chat-auth">
+                                    <p>Sign in with a verified 18+ account to start a player-finder thread.</p>
+                                    <a class="button button-gold" href="/account/login">Sign in</a>
+                                    <a class="button button-outline" href="/account/register">Create account</a>
+                                </div>
+                            {{/if}}
+                        </section>
+                    {{/if}}
+                </div>
+            </div>
+        </section>
+    </section>
+</main>
+<script src="/community-events.js" defer></script>

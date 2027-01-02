@@ -1,0 +1,23 @@
+<main class="page-main">
+    <section class="employee-panel content-width account-panel">
+        <p class="eyebrow"><span></span> YOUR ACCOUNT</p>
+        <h1>Account<br><span>profile.</span></h1>
+        {{#if updated}}<p class="form-success" role="status">Your profile was updated.</p>{{/if}}
+        {{#if profileError}}<p class="form-alert" role="alert">{{profileError}}</p>{{/if}}
+        <dl class="account-private-details">
+            <div><dt>Email (private)</dt><dd>{{email}}</dd></div>
+            <div><dt>Age check</dt><dd>{{#if ageVerified}}18+ verified{{else}}Not verified{{/if}}</dd></div>
+        </dl>
+        <form class="employee-form account-form" action="/account/profile" method="post">
+            <input type="hidden" name="_csrf" value="{{csrfToken}}">
+            <label for="profile-display-name">Display name</label>
+            <input id="profile-display-name" name="display_name" type="text" autocomplete="nickname" maxlength="80" value="{{displayName}}" required>
+            <p class="employee-note">Only this display name appears on your public event posts. Your email and age-verification status are private. Your exact date of birth is not retained.</p>
+            <button class="button button-gold" type="submit">Save profile</button>
+        </form>
+        <form class="account-logout-form" action="/account/logout" method="post">
+            <input type="hidden" name="_csrf" value="{{csrfToken}}">
+            <button class="button button-outline" type="submit">Sign out</button>
+        </form>
+    </section>
+</main>

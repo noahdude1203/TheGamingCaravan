@@ -59,6 +59,13 @@
                         <label for="community-event-description">Event details</label>
                         <textarea id="community-event-description" name="description" maxlength="5000" rows="4"></textarea>
                     </div>
+                    <div class="booking-field booking-field-wide">
+                        <label class="checkbox-label" for="community-event-allow-threads">
+                            <input id="community-event-allow-threads" name="allow_threads" type="checkbox" value="1">
+                            Allow player-finder threads
+                        </label>
+                        <span class="field-hint">Guests can start game-or-genre threads and reply to coordinate.</span>
+                    </div>
                 </div>
                 <button class="button button-gold" type="submit">Publish community event</button>
             </form>
@@ -117,6 +124,13 @@
                                             <div class="booking-field booking-field-wide">
                                                 <label for="edit-community-description-{{id}}">Event details</label>
                                                 <textarea id="edit-community-description-{{id}}" name="description" maxlength="5000" rows="4">{{description}}</textarea>
+                                            </div>
+                                            <div class="booking-field booking-field-wide">
+                                                <label class="checkbox-label" for="edit-community-allow-threads-{{id}}">
+                                                    <input id="edit-community-allow-threads-{{id}}" name="allow_threads" type="checkbox" value="1" {{#if allow_threads}}checked{{/if}}>
+                                                    Allow player-finder threads
+                                                </label>
+                                                <span class="field-hint">Guests can start game-or-genre threads and reply to coordinate.</span>
                                             </div>
                                         </div>
                                         <button class="button button-gold" type="submit">Save event changes</button>

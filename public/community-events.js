@@ -99,3 +99,55 @@ document.querySelectorAll('[data-confirm-delete-event]').forEach((form) => {
         }
     });
 });
+
+document.querySelectorAll('[data-community-chat]').forEach((chat) => {
+    const tablist = chat.querySelector('[data-chat-tabs]');
+    const tabs = [...tablist.querySelectorAll('[data-chat-tab]')];
+    const panels = [...chat.querySelectorAll('[data-chat-panel]')];
+
+    function activateTab(selectedTab, moveFocus = false, revealTab = false) {
+        tabs.forEach((tab) => {
+            const isSelected = tab === selectedTab;
+            tab.setAttribute('aria-selected', String(isSelected));
+            tab.tabIndex = isSelected ? 0 : -1;
+        });
+        panels.forEach((panel) => {
+            panel.hidden = panel.id !== selectedTab.dataset.chatTab;
+        });
+        if (revealTab) selectedTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        if (moveFocus) selectedTab.focus();
+        const activePanel = document.getElementById(selectedTab.dataset.chatTab);
+        const activeScroll = activePanel && activePanel.querySelector('[data-chat-scroll]');
+        if (activeScroll) activeScroll.scrollTop = activeScroll.scrollHeight;
+    }
+
+    tabs.forEach((tab) => {
+        tab.addEventListener('click', () => activateTab(tab, false, true));
+    });
+
+    tablist.addEventListener('keydown', (event) => {
+        const currentIndex = tabs.indexOf(event.target.closest('[data-chat-tab]'));
+        if (currentIndex < 0) return;
+        let nextIndex = currentIndex;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+            nextIndex = (currentIndex + 1) % tabs.length;
+        } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+            nextIndex = (currentIndex - 1 + tabs.length) % tabs.length;
+        } else if (event.key === 'Home') {
+            nextIndex = 0;
+        } else if (event.key === 'End') {
+            nextIndex = tabs.length - 1;
+        } else {
+            return;
+        }
+        event.preventDefault();
+        activateTab(tabs[nextIndex], true, true);
+    });
+
+    const hashTarget = window.location.hash
+        ? document.getElementById(window.location.hash.slice(1))
+        : null;
+    const hashTab = tabs.find((tab) => tab === hashTarget);
+    const initialTab = hashTab || tabs.find((tab) => tab.getAttribute('aria-selected') === 'true');
+    if (initialTab) activateTab(initialTab, false, Boolean(hashTab));
+});
